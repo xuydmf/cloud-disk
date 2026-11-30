@@ -733,6 +733,9 @@ public class FileServiceImpl implements FileService {
         return needsTranscode(info.getContentType(), info.getFileName());
     }
 
+    private final java.util.concurrent.ConcurrentHashMap<Long, Object> transcodeLocks =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public File transcodeToMp4(Long id) {
         FileInfo info = getById(id);
@@ -753,24 +756,51 @@ public class FileServiceImpl implements FileService {
         if (out.exists() && out.length() > 0) {
             return out;
         }
-        try {
-            ProcessBuilder pb = new ProcessBuilder(
-                    ffmpegPath, "-y", "-i", src.getAbsolutePath(),
-                    "-c:v", "libx264", "-profile:v", "high", "-level", "4.0",
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-                    "-movflags", "+faststart",
-                    out.getAbsolutePath());
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            int code = p.waitFor();
-            if (code == 0 && out.exists() && out.length() > 0) {
+        Object lock = transcodeLocks.computeIfAbsent(id, k -> new Object());
+        synchronized (lock) {
+            if (out.exists() && out.length() > 0) {
                 return out;
             }
-            log.error("ffmpeg 转码失败，退出码 {}", code);
-            return null;
-        } catch (Exception e) {
-            log.error("ffmpeg 转码异常", e);
-            return null;
+            File tmp = new File(outDir, id + ".mp4.tmp");
+            try {
+                ProcessBuilder pb = new ProcessBuilder(
+                        ffmpegPath, "-y", "-i", src.getAbsolutePath(),
+                        "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-level", "4.0",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                        "-movflags", "+faststart",
+                        tmp.getAbsolutePath());
+                pb.redirectErrorStream(true);
+                Process p = pb.start();
+                // 必须持续排空子进程输出流，否则 Windows 管道缓冲区写满会导致 ffmpeg 与 waitFor 永久死锁
+                try (java.io.InputStream in = p.getInputStream()) {
+                    byte[] buf = new byte[4096];
+                    while (in.read(buf) != -1) {
+                        // 丢弃进度日志
+                    }
+                }
+                boolean finished = p.waitFor(300, java.util.concurrent.TimeUnit.SECONDS);
+                if (!finished) {
+                    p.destroyForcibly();
+                    tmp.delete();
+                    log.error("ffmpeg 转码超时 id={}", id);
+                    return null;
+                }
+                int code = p.exitValue();
+                if (code == 0 && tmp.exists() && tmp.length() > 0) {
+                    java.nio.file.Files.move(tmp.toPath(), out.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    return out;
+                }
+                tmp.delete();
+                log.error("ffmpeg 转码失败 id={}，退出码 {}", id, code);
+                return null;
+            } catch (Exception e) {
+                tmp.delete();
+                log.error("ffmpeg 转码异常 id={}", id, e);
+                return null;
+            } finally {
+                transcodeLocks.remove(id, lock);
+            }
         }
     }
 

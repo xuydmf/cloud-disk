@@ -303,15 +303,19 @@ public class FileController {
         streamFile(thumb, contentType, request, response);
     }
 
-    /** 视频播放：自动选择原生流或转码后的 H.264 MP4，支持 Range 分段（可拖拽进度） */
+    /** 视频播放：iOS/Safari 原生直出 MOV/M4V 秒播，其余浏览器自动转码 H.264 MP4，支持 Range 分段 */
     @GetMapping("/{id}/play")
-    public void play(@PathVariable Long id, HttpServletRequest request, HttpServletResponse response) throws IOException {
+    public void play(@PathVariable Long id,
+                     @RequestParam(required = false) Boolean direct,
+                     HttpServletRequest request,
+                     HttpServletResponse response) throws IOException {
         FileInfo info = fileService.getById(id);
         File file = fileService.resolvePhysicalFile(id);
-        String contentType = safeContentType(info.getContentType());
+        String contentType = resolveVideoContentType(info);
 
-        // 需要转码的格式（如 Apple MOV/HEVC）优先输出 MP4
-        if (fileService.needsTranscode(id)) {
+        // Apple 设备（iOS / iPadOS / Safari）硬件原生支持 MOV/HEVC，直接 Range 流式输出即可秒播；
+        // 其他浏览器（Chrome/Firefox/Android）再走 H.264 MP4 转码缓存。
+        if (!canPlayMovNatively(request, direct, info) && fileService.needsTranscode(id)) {
             File mp4 = fileService.transcodeToMp4(id);
             if (mp4 != null && mp4.exists()) {
                 file = mp4;
@@ -320,6 +324,54 @@ public class FileController {
         }
         response.setHeader("Content-Disposition", "inline; filename=\"" + encodeFileName(info.getFileName()) + "\"");
         streamFile(file, contentType, request, response);
+    }
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 23:51
+     * @description: 判断当前请求客户端是否可原生硬件解码播放 MOV/M4V 视频（如 iOS / iPadOS / Safari）。
+     */
+    private boolean canPlayMovNatively(HttpServletRequest request, Boolean direct, FileInfo info) {
+        String name = info.getFileName() == null ? "" : info.getFileName().toLowerCase();
+        boolean isAppleContainer = name.endsWith(".mov") || name.endsWith(".m4v") || name.endsWith(".mp4");
+        if (!isAppleContainer) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(direct)) {
+            return true;
+        }
+        String ua = request.getHeader("User-Agent");
+        if (ua == null) {
+            return false;
+        }
+        if (ua.contains("iPhone") || ua.contains("iPad") || ua.contains("iPod")) {
+            return true;
+        }
+        return ua.contains("Safari") && ua.contains("Macintosh")
+                && !ua.contains("Chrome") && !ua.contains("Chromium") && !ua.contains("Edg");
+    }
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 23:51
+     * @description: 为视频流解析准确的 Content-Type，避免 iOS AVPlayer 因 application/octet-stream 拒绝播放 MOV。
+     */
+    private String resolveVideoContentType(FileInfo info) {
+        String ct = safeContentType(info.getContentType());
+        if (ct != null && ct.startsWith("video/")) {
+            return ct;
+        }
+        String name = info.getFileName() == null ? "" : info.getFileName().toLowerCase();
+        if (name.endsWith(".mov")) {
+            return "video/quicktime";
+        }
+        if (name.endsWith(".m4v") || name.endsWith(".mp4")) {
+            return "video/mp4";
+        }
+        if (name.endsWith(".webm")) {
+            return "video/webm";
+        }
+        return ct;
     }
 
     /** 下载（附件形式） */

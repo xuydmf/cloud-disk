@@ -1527,6 +1527,16 @@ function renderVideoMeta() {
 
 /**
  * @author xuyaodong&ant
+ * @date 2026/11/30 23:51
+ * @description: 判断当前是否为 iOS/iPadOS 设备（原生支持硬件解码 MOV，无需阻塞转码）。
+ */
+function isAppleMobileVideo() {
+    if (window.NativeShell && window.NativeShell.platform === 'ios') return true;
+    return /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+}
+
+/**
+ * @author xuyaodong&ant
  * @date 2026/11/30 23:12
  * @description: 播放指定索引的视频并刷新切换控件状态。
  */
@@ -1536,10 +1546,19 @@ function loadVideoAt(index) {
     videoIndex = index;
     const v = $('#videoPlayer');
     const state = $('#videoState');
-    if (state) state.hidden = true;
+    if (state) {
+        state.hidden = false;
+        state.dataset.mode = 'loading';
+        state.onclick = null;
+        const stTxt = $('#videoStateText');
+        if (stTxt) stTxt.textContent = '正在加载视频…';
+    }
     v.pause();
     v.dataset.downloadUrl = mediaUrl(`/api/files/${file.id}/download`);
-    v.src = mediaUrl(`/api/files/${file.id}/play`);
+    const playPath = isAppleMobileVideo()
+        ? `/api/files/${file.id}/play?direct=1`
+        : `/api/files/${file.id}/play`;
+    v.src = mediaUrl(playPath);
     v.load();
     v.play().catch(() => { /* 移动端非直接手势触发时由用户点播放 */ });
     renderVideoMeta();
@@ -3844,9 +3863,15 @@ $('#imgState').onclick = () => {
     showImage(file, 0);
 };
 
-// 视频：拿到真实分辨率后再收一次弹窗尺寸；解码失败就给下载入口
+// 视频：拿到真实分辨率后再收一次弹窗尺寸；加载完成后隐藏转圈，解码失败给下载入口
 const videoEl = $('#videoPlayer');
 videoEl.addEventListener('loadedmetadata', fitVideoBox);
+['canplay', 'playing'].forEach((ev) => {
+    videoEl.addEventListener(ev, () => {
+        const state = $('#videoState');
+        if (state && state.dataset.mode === 'loading') state.hidden = true;
+    });
+});
 videoEl.addEventListener('error', () => {
     if (!videoEl.getAttribute('src')) return;   // 关闭时清空 src 也会触发，忽略
     const state = $('#videoState');
