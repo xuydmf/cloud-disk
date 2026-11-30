@@ -1,6 +1,17 @@
 import UIKit
 import Photos
 
+/// 相册视觉主题常量，与 Web 工作台设计系统保持一致。
+private enum AlbumTheme {
+    static let accent = UIColor(red: 91 / 255, green: 91 / 255, blue: 214 / 255, alpha: 1)
+    static let accentSoft = UIColor(red: 91 / 255, green: 91 / 255, blue: 214 / 255, alpha: 0.12)
+    static let canvas = UIColor(red: 247 / 255, green: 247 / 255, blue: 249 / 255, alpha: 1)
+    static let textPrimary = UIColor(red: 20 / 255, green: 22 / 255, blue: 26 / 255, alpha: 1)
+    static let textSecondary = UIColor(red: 91 / 255, green: 97 / 255, blue: 107 / 255, alpha: 1)
+    static let disabledFill = UIColor(red: 231 / 255, green: 232 / 255, blue: 236 / 255, alpha: 1)
+    static let disabledText = UIColor(red: 134 / 255, green: 141 / 255, blue: 152 / 255, alpha: 1)
+}
+
 /// 自定义相册：按日期分组、三列缩略图、多选、LIVE/视频角标。
 final class PhotoAlbumViewController: UIViewController {
 
@@ -19,17 +30,21 @@ final class PhotoAlbumViewController: UIViewController {
     private var slideSelectMode = true
     private var slideTouched = Set<String>()
     private let longPress = UILongPressGestureRecognizer()
+    private let selectionFeedback = UISelectionFeedbackGenerator()
 
     private let layout: UICollectionViewFlowLayout
     private let collectionView: UICollectionView
-    private let header = UIView()
+    private let header = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
-    private let bottomBar = UIView()
+    private let bottomBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     private let countLabel = UILabel()
     private let doneButton = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private let emptyLabel = UILabel()
+    private let emptyStack = UIStackView()
+
+    private let headerBarHeight: CGFloat = 54
+    private let bottomBarHeight: CGFloat = 60
 
     init(limit: Int) {
         self.limit = max(1, limit)
@@ -49,7 +64,7 @@ final class PhotoAlbumViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = AlbumTheme.canvas
         setupUI()
         loadAssets()
     }
@@ -58,10 +73,14 @@ final class PhotoAlbumViewController: UIViewController {
         super.viewDidLayoutSubviews()
         let width = view.bounds.width
         guard width > 0 else { return }
-        let itemWidth = (width - 8) / 3
+
+        updateCollectionInsets()
+
+        let spacing: CGFloat = 3
+        let itemWidth = floor((width - spacing * 4) / 3)
         if abs(layout.itemSize.width - itemWidth) > 0.5 {
             layout.itemSize = CGSize(width: itemWidth, height: itemWidth)
-            layout.headerReferenceSize = CGSize(width: width, height: 36)
+            layout.headerReferenceSize = CGSize(width: width, height: 42)
             layout.invalidateLayout()
             thumbnailSize = CGSize(width: itemWidth * UIScreen.main.scale,
                                    height: itemWidth * UIScreen.main.scale)
@@ -71,35 +90,31 @@ final class PhotoAlbumViewController: UIViewController {
 
     // MARK: - UI
 
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:41
+     * @description: 同步列表上下安全区内边距，使相册内容在毛玻璃顶底栏下方平滑滚动。
+     */
+    private func updateCollectionInsets() {
+        let topInset = view.safeAreaInsets.top + headerBarHeight
+        let bottomInset = view.safeAreaInsets.bottom + bottomBarHeight
+        if collectionView.contentInset.top != topInset || collectionView.contentInset.bottom != bottomInset {
+            let wasAtTop = collectionView.contentOffset.y <= -collectionView.contentInset.top + 1
+            collectionView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
+            collectionView.verticalScrollIndicatorInsets = collectionView.contentInset
+            if wasAtTop {
+                collectionView.contentOffset = CGPoint(x: 0, y: -topInset)
+            }
+        }
+    }
+
     private func setupUI() {
-        header.translatesAutoresizingMaskIntoConstraints = false
-        header.backgroundColor = .systemBackground
-        view.addSubview(header)
+        layout.minimumLineSpacing = 3
+        layout.minimumInteritemSpacing = 3
+        layout.sectionInset = UIEdgeInsets(top: 3, left: 3, bottom: 10, right: 3)
+        layout.headerReferenceSize = CGSize(width: view.bounds.width, height: 42)
 
-        titleLabel.text = "本地相册"
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
-        titleLabel.textColor = .label
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(titleLabel)
-
-        let closeImage = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
-        closeButton.setImage(closeImage, for: .normal)
-        closeButton.tintColor = .label
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(closeButton)
-
-        let hairline = UIView()
-        hairline.backgroundColor = .separator
-        hairline.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(hairline)
-
-        layout.minimumLineSpacing = 2
-        layout.minimumInteritemSpacing = 2
-        layout.sectionInset = UIEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
-        layout.headerReferenceSize = CGSize(width: view.bounds.width, height: 36)
-
-        collectionView.backgroundColor = .systemBackground
+        collectionView.backgroundColor = AlbumTheme.canvas
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.dataSource = self
         collectionView.delegate = self
@@ -116,91 +131,144 @@ final class PhotoAlbumViewController: UIViewController {
         longPress.addTarget(self, action: #selector(handleLongPress(_:)))
         collectionView.addGestureRecognizer(longPress)
 
+        header.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(header)
+
+        titleLabel.text = "本地相册"
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.textColor = AlbumTheme.textPrimary
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        header.contentView.addSubview(titleLabel)
+
+        let closeImage = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
+        closeButton.setImage(closeImage, for: .normal)
+        closeButton.tintColor = AlbumTheme.textSecondary
+        closeButton.backgroundColor = UIColor.black.withAlphaComponent(0.06)
+        closeButton.layer.cornerRadius = 16
+        closeButton.accessibilityLabel = "关闭相册"
+        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        header.contentView.addSubview(closeButton)
+
+        let hairline = UIView()
+        hairline.backgroundColor = UIColor.black.withAlphaComponent(0.08)
+        hairline.translatesAutoresizingMaskIntoConstraints = false
+        header.contentView.addSubview(hairline)
+
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.backgroundColor = .systemBackground
         view.addSubview(bottomBar)
 
         let barLine = UIView()
-        barLine.backgroundColor = .separator
+        barLine.backgroundColor = UIColor.black.withAlphaComponent(0.08)
         barLine.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.addSubview(barLine)
+        bottomBar.contentView.addSubview(barLine)
 
-        countLabel.text = "已选 0"
-        countLabel.font = .systemFont(ofSize: 13)
-        countLabel.textColor = .secondaryLabel
+        countLabel.text = "已选 0 项"
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+        countLabel.textColor = AlbumTheme.textSecondary
         countLabel.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.addSubview(countLabel)
+        bottomBar.contentView.addSubview(countLabel)
 
         doneButton.setTitle("添加", for: .normal)
-        doneButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        doneButton.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
         doneButton.setTitleColor(.white, for: .normal)
-        doneButton.setTitleColor(UIColor.white.withAlphaComponent(0.55), for: .disabled)
-        doneButton.backgroundColor = .systemBlue
-        doneButton.layer.cornerRadius = 8
-        doneButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
+        doneButton.setTitleColor(AlbumTheme.disabledText, for: .disabled)
+        doneButton.backgroundColor = AlbumTheme.disabledFill
+        doneButton.layer.cornerRadius = 19
+        doneButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
         doneButton.isEnabled = false
         doneButton.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.addSubview(doneButton)
+        bottomBar.contentView.addSubview(doneButton)
 
+        spinner.color = AlbumTheme.accent
         spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(spinner)
 
-        emptyLabel.text = "相册里还没有照片"
-        emptyLabel.font = .systemFont(ofSize: 14)
-        emptyLabel.textColor = .secondaryLabel
-        emptyLabel.isHidden = true
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(emptyLabel)
+        setupEmptyView()
 
         NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
             header.topAnchor.constraint(equalTo: view.topAnchor),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            header.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 52),
+            header.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: headerBarHeight),
 
-            titleLabel.centerXAnchor.constraint(equalTo: header.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: header.bottomAnchor, constant: -26),
+            titleLabel.centerXAnchor.constraint(equalTo: header.contentView.centerXAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: header.contentView.bottomAnchor, constant: -headerBarHeight / 2),
 
-            closeButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -18),
+            closeButton.trailingAnchor.constraint(equalTo: header.contentView.trailingAnchor, constant: -16),
             closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 32),
             closeButton.heightAnchor.constraint(equalToConstant: 32),
 
-            hairline.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            hairline.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            hairline.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+            hairline.leadingAnchor.constraint(equalTo: header.contentView.leadingAnchor),
+            hairline.trailingAnchor.constraint(equalTo: header.contentView.trailingAnchor),
+            hairline.bottomAnchor.constraint(equalTo: header.contentView.bottomAnchor),
             hairline.heightAnchor.constraint(equalToConstant: 0.5),
-
-            collectionView.topAnchor.constraint(equalTo: header.bottomAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
 
             bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bottomBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -56),
+            bottomBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -bottomBarHeight),
 
-            barLine.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
-            barLine.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
-            barLine.topAnchor.constraint(equalTo: bottomBar.topAnchor),
+            barLine.leadingAnchor.constraint(equalTo: bottomBar.contentView.leadingAnchor),
+            barLine.trailingAnchor.constraint(equalTo: bottomBar.contentView.trailingAnchor),
+            barLine.topAnchor.constraint(equalTo: bottomBar.contentView.topAnchor),
             barLine.heightAnchor.constraint(equalToConstant: 0.5),
 
-            countLabel.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 18),
-            countLabel.centerYAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 28),
+            countLabel.leadingAnchor.constraint(equalTo: bottomBar.contentView.leadingAnchor, constant: 18),
+            countLabel.centerYAnchor.constraint(equalTo: bottomBar.contentView.topAnchor, constant: bottomBarHeight / 2),
 
-            doneButton.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -18),
+            doneButton.trailingAnchor.constraint(equalTo: bottomBar.contentView.trailingAnchor, constant: -16),
             doneButton.centerYAnchor.constraint(equalTo: countLabel.centerYAnchor),
-            doneButton.heightAnchor.constraint(equalToConstant: 36),
+            doneButton.heightAnchor.constraint(equalToConstant: 38),
 
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: collectionView.centerYAnchor),
+            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
-            emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: collectionView.centerYAnchor)
+            emptyStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStack.centerYAnchor.constraint(equalTo: view.centerYAnchor)
         ])
+    }
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:41
+     * @description: 构建相册空态视图，包含系统图标与主副提示文案。
+     */
+    private func setupEmptyView() {
+        let iconView = UIImageView(image: UIImage(
+            systemName: "photo.on.rectangle.angled",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 38, weight: .light)
+        ))
+        iconView.tintColor = AlbumTheme.disabledText
+
+        let title = UILabel()
+        title.text = "相册里还没有照片"
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = AlbumTheme.textPrimary
+
+        let sub = UILabel()
+        sub.text = "拍摄或保存照片后将自动显示在这里"
+        sub.font = .systemFont(ofSize: 13)
+        sub.textColor = AlbumTheme.textSecondary
+
+        emptyStack.axis = .vertical
+        emptyStack.alignment = .center
+        emptyStack.spacing = 6
+        emptyStack.isHidden = true
+        emptyStack.translatesAutoresizingMaskIntoConstraints = false
+        emptyStack.addArrangedSubview(iconView)
+        emptyStack.setCustomSpacing(12, after: iconView)
+        emptyStack.addArrangedSubview(title)
+        emptyStack.addArrangedSubview(sub)
+        view.addSubview(emptyStack)
     }
 
     // MARK: - Data
@@ -223,18 +291,23 @@ final class PhotoAlbumViewController: UIViewController {
             (day, Self.dayFormatter.string(from: day), buckets[day] ?? [])
         }
         spinner.stopAnimating()
-        emptyLabel.isHidden = !sections.isEmpty
+        emptyStack.isHidden = !sections.isEmpty
         collectionView.reloadData()
     }
 
     private func updateBar(flash: Bool = false) {
-        countLabel.text = "已选 \(selected.count)"
-        doneButton.isEnabled = !selected.isEmpty
-        doneButton.setTitle(selected.isEmpty ? "添加" : "添加 \(selected.count)", for: .normal)
+        let count = selected.count
+        let enabled = count > 0
+        countLabel.text = "已选 \(count) 项"
+        countLabel.textColor = enabled ? AlbumTheme.textPrimary : AlbumTheme.textSecondary
+        doneButton.isEnabled = enabled
+        doneButton.backgroundColor = enabled ? AlbumTheme.accent : AlbumTheme.disabledFill
+        doneButton.setTitle(enabled ? "添加 \(count)" : "添加", for: .normal)
         if flash {
             countLabel.textColor = .systemRed
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                self?.countLabel.textColor = .secondaryLabel
+                guard let self else { return }
+                self.countLabel.textColor = self.selected.isEmpty ? AlbumTheme.textSecondary : AlbumTheme.textPrimary
             }
         }
     }
@@ -267,7 +340,7 @@ final class PhotoAlbumViewController: UIViewController {
     // MARK: - 多选辅助
 
     /// 切换某一张的选中态（不再有张数上限）
-    private func setSelected(_ flag: Bool, at indexPath: IndexPath) {
+    private func setSelected(_ flag: Bool, at indexPath: IndexPath, animated: Bool = true) {
         let asset = sections[indexPath.section].assets[indexPath.item]
         if flag {
             guard !selectedIDs.contains(asset.localIdentifier) else { return }
@@ -280,7 +353,7 @@ final class PhotoAlbumViewController: UIViewController {
             selectedIDs.remove(asset.localIdentifier)
         }
         if let cell = collectionView.cellForItem(at: indexPath) as? PhotoAlbumCell {
-            cell.setSelected(selectedIDs.contains(asset.localIdentifier))
+            cell.setSelected(selectedIDs.contains(asset.localIdentifier), animated: animated)
         }
         updateBar()
     }
@@ -316,7 +389,7 @@ final class PhotoAlbumViewController: UIViewController {
         let asset = sections[ip.section].assets[ip.item]
         guard !slideTouched.contains(asset.localIdentifier) else { return }
         slideTouched.insert(asset.localIdentifier)
-        setSelected(slideSelectMode, at: ip)
+        setSelected(slideSelectMode, at: ip, animated: false)
     }
 
     /// 「全选当天」：该日期分组里全选或全部取消
@@ -339,6 +412,7 @@ final class PhotoAlbumViewController: UIViewController {
                 }
             }
         }
+        selectionFeedback.selectionChanged()
         collectionView.reloadSections(IndexSet(integer: section))
         updateBar()
     }
@@ -371,8 +445,9 @@ extension PhotoAlbumViewController: UICollectionViewDataSource, UICollectionView
                                                                      withReuseIdentifier: PhotoAlbumHeader.reuseID,
                                                                      for: indexPath) as! PhotoAlbumHeader
         let section = indexPath.section
-        header.title = sections[section].title
         let assets = sections[section].assets
+        header.title = sections[section].title
+        header.countText = "\(assets.count)"
         let allSelected = !assets.isEmpty && assets.allSatisfy { selectedIDs.contains($0.localIdentifier) }
         header.selectAllTitle = allSelected ? "取消全选" : "全选"
         header.onSelectAll = { [weak self] in
@@ -384,6 +459,7 @@ extension PhotoAlbumViewController: UICollectionViewDataSource, UICollectionView
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)
         let asset = sections[indexPath.section].assets[indexPath.item]
+        selectionFeedback.selectionChanged()
         setSelected(!selectedIDs.contains(asset.localIdentifier), at: indexPath)
     }
 }
@@ -395,6 +471,7 @@ final class PhotoAlbumCell: UICollectionViewCell {
     static let reuseID = "PhotoAlbumCell"
 
     private let imageView = UIImageView()
+    private let selectedOverlay = UIView()
     private let badgeContainer = UIView()
     private let badgeLabel = UILabel()
     private let checkCircle = UIView()
@@ -407,36 +484,46 @@ final class PhotoAlbumCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.clipsToBounds = true
-        contentView.backgroundColor = .secondarySystemBackground
+        contentView.layer.cornerRadius = 5
+        contentView.backgroundColor = UIColor(red: 235 / 255, green: 236 / 255, blue: 240 / 255, alpha: 1)
 
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
         imageView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(imageView)
 
-        badgeContainer.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-        badgeContainer.layer.cornerRadius = 3
+        selectedOverlay.backgroundColor = AlbumTheme.accent.withAlphaComponent(0.14)
+        selectedOverlay.layer.borderColor = AlbumTheme.accent.cgColor
+        selectedOverlay.layer.borderWidth = 2.5
+        selectedOverlay.layer.cornerRadius = 5
+        selectedOverlay.isHidden = true
+        selectedOverlay.isUserInteractionEnabled = false
+        selectedOverlay.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(selectedOverlay)
+
+        badgeContainer.backgroundColor = UIColor.black.withAlphaComponent(0.58)
+        badgeContainer.layer.cornerRadius = 5
         badgeContainer.isHidden = true
         badgeContainer.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(badgeContainer)
 
-        badgeLabel.font = .systemFont(ofSize: 9, weight: .bold)
+        badgeLabel.font = .monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
         badgeLabel.textColor = .white
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         badgeContainer.addSubview(badgeLabel)
 
-        checkCircle.layer.cornerRadius = 11
-        checkCircle.layer.borderWidth = 1.5
+        checkCircle.layer.cornerRadius = 12
+        checkCircle.layer.borderWidth = 1.75
         checkCircle.layer.borderColor = UIColor.white.cgColor
         checkCircle.layer.shadowColor = UIColor.black.cgColor
-        checkCircle.layer.shadowOpacity = 0.25
-        checkCircle.layer.shadowRadius = 2
+        checkCircle.layer.shadowOpacity = 0.28
+        checkCircle.layer.shadowRadius = 3
         checkCircle.layer.shadowOffset = CGSize(width: 0, height: 1)
         checkCircle.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(checkCircle)
 
         checkImage.image = UIImage(systemName: "checkmark",
-                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.5, weight: .bold))
         checkImage.tintColor = .white
         checkImage.isHidden = true
         checkImage.translatesAutoresizingMaskIntoConstraints = false
@@ -448,18 +535,23 @@ final class PhotoAlbumCell: UICollectionViewCell {
             imageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             imageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
 
-            badgeContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 5),
-            badgeContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
-            badgeContainer.heightAnchor.constraint(equalToConstant: 16),
+            selectedOverlay.topAnchor.constraint(equalTo: contentView.topAnchor),
+            selectedOverlay.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            selectedOverlay.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            selectedOverlay.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
 
-            badgeLabel.leadingAnchor.constraint(equalTo: badgeContainer.leadingAnchor, constant: 5),
-            badgeLabel.trailingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: -5),
+            badgeContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
+            badgeContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            badgeContainer.heightAnchor.constraint(equalToConstant: 18),
+
+            badgeLabel.leadingAnchor.constraint(equalTo: badgeContainer.leadingAnchor, constant: 6),
+            badgeLabel.trailingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: -6),
             badgeLabel.centerYAnchor.constraint(equalTo: badgeContainer.centerYAnchor),
 
-            checkCircle.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
-            checkCircle.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
-            checkCircle.widthAnchor.constraint(equalToConstant: 22),
-            checkCircle.heightAnchor.constraint(equalToConstant: 22),
+            checkCircle.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
+            checkCircle.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            checkCircle.widthAnchor.constraint(equalToConstant: 24),
+            checkCircle.heightAnchor.constraint(equalToConstant: 24),
 
             checkImage.centerXAnchor.constraint(equalTo: checkCircle.centerXAnchor),
             checkImage.centerYAnchor.constraint(equalTo: checkCircle.centerYAnchor)
@@ -479,13 +571,29 @@ final class PhotoAlbumCell: UICollectionViewCell {
         imageView.image = nil
         assetID = ""
         badgeContainer.isHidden = true
+        selectedOverlay.isHidden = true
+        checkCircle.transform = .identity
     }
 
     /// 只更新勾选态，不重新请求缩略图（避免点一下闪一下）
-    func setSelected(_ selected: Bool) {
-        checkCircle.backgroundColor = selected ? .systemBlue : UIColor.black.withAlphaComponent(0.28)
+    func setSelected(_ selected: Bool, animated: Bool = false) {
+        selectedOverlay.isHidden = !selected
+        checkCircle.backgroundColor = selected ? AlbumTheme.accent : UIColor.black.withAlphaComponent(0.28)
         checkImage.isHidden = !selected
-        checkCircle.layer.borderColor = (selected ? UIColor.white : UIColor.white.withAlphaComponent(0.9)).cgColor
+        checkCircle.layer.borderColor = (selected ? UIColor.white : UIColor.white.withAlphaComponent(0.92)).cgColor
+
+        guard animated else { return }
+        UIView.animate(withDuration: 0.12, animations: {
+            self.checkCircle.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
+        }, completion: { _ in
+            UIView.animate(withDuration: 0.24,
+                           delay: 0,
+                           usingSpringWithDamping: 0.58,
+                           initialSpringVelocity: 0.8,
+                           options: .allowUserInteraction) {
+                self.checkCircle.transform = .identity
+            }
+        })
     }
 
     func configure(asset: PHAsset, selected: Bool, imageManager: PHCachingImageManager, targetSize: CGSize) {
@@ -501,7 +609,7 @@ final class PhotoAlbumCell: UICollectionViewCell {
             badgeLabel.text = nil
         }
         badgeContainer.isHidden = (badgeLabel.text ?? "").isEmpty
-        setSelected(selected)
+        setSelected(selected, animated: false)
 
         if requestID != PHInvalidImageRequestID {
             imageManager.cancelImageRequest(requestID)
@@ -529,10 +637,14 @@ final class PhotoAlbumHeader: UICollectionReusableView {
     static let reuseID = "PhotoAlbumHeader"
 
     private let label = UILabel()
+    private let countLabel = UILabel()
     private let selectAllButton = UIButton(type: .system)
 
     var title: String = "" {
         didSet { label.text = title }
+    }
+    var countText: String = "" {
+        didSet { countLabel.text = countText }
     }
     var selectAllTitle: String = "全选" {
         didSet { selectAllButton.setTitle(selectAllTitle, for: .normal) }
@@ -541,16 +653,24 @@ final class PhotoAlbumHeader: UICollectionReusableView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .systemBackground
+        backgroundColor = AlbumTheme.canvas
 
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = .secondaryLabel
+        label.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        label.textColor = AlbumTheme.textPrimary
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
 
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        countLabel.textColor = AlbumTheme.disabledText
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(countLabel)
+
         selectAllButton.setTitle("全选", for: .normal)
-        selectAllButton.titleLabel?.font = .systemFont(ofSize: 13)
-        selectAllButton.setTitleColor(.systemBlue, for: .normal)
+        selectAllButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
+        selectAllButton.setTitleColor(AlbumTheme.accent, for: .normal)
+        selectAllButton.backgroundColor = AlbumTheme.accentSoft
+        selectAllButton.layer.cornerRadius = 12
+        selectAllButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 11, bottom: 4, right: 11)
         selectAllButton.addTarget(self, action: #selector(selectAllTapped), for: .touchUpInside)
         selectAllButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(selectAllButton)
@@ -559,8 +679,12 @@ final class PhotoAlbumHeader: UICollectionReusableView {
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
 
+            countLabel.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 6),
+            countLabel.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+
             selectAllButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            selectAllButton.centerYAnchor.constraint(equalTo: centerYAnchor)
+            selectAllButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            selectAllButton.heightAnchor.constraint(equalToConstant: 24)
         ])
     }
 
