@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <title>云盘 · 文件工作台</title>
-<link rel="stylesheet" href="css/style.css?v=20261130d">
+<link rel="stylesheet" href="css/style.css?v=20261130f">
 </head>
 <body data-view="grid">
 
@@ -313,10 +313,19 @@
 <!-- ============ 视频播放 ============ -->
 <div class="modal" id="videoModal" hidden>
     <div class="modal-mask" data-close="videoModal"></div>
+
+    <button class="gallery-nav prev" id="vidPrev" type="button" aria-label="上一个视频" title="上一个（←）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5-7 7 7 7"/></svg>
+    </button>
+    <button class="gallery-nav next" id="vidNext" type="button" aria-label="下一个视频" title="下一个（→）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5 7 7-7 7"/></svg>
+    </button>
+
     <div class="modal-body modal-media modal-video">
         <button class="modal-close" type="button" data-close="videoModal" aria-label="关闭">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
+        <span class="video-count" id="vidCount" hidden></span>
         <video id="videoPlayer" controls autoplay playsinline></video>
         <div class="media-state" id="videoState" data-mode="error" hidden>
             <span class="ring"></span>
@@ -410,6 +419,6 @@
 <script src="js/dialog.js"></script>
 <script src="js/api-bridge.js?v=20261112b"></script>
 <script src="js/native.js?v=20261130a"></script>
-<script src="js/app.js?v=20261130e"></script>
+<script src="js/app.js?v=20261130f"></script>
 </body>
 </html>

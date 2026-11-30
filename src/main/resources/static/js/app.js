@@ -919,12 +919,18 @@ function appendGrid(list) {
 
     function setHeight(h) {
         dist = h;
-        el.style.height = h > 0 ? Math.min(h, 76) + 'px' : '';
-        txt.textContent = refreshing ? '正在刷新…' : (h > 60 ? '松开刷新' : '下拉刷新');
+        const show = h > 4 || refreshing;
+        el.classList.toggle('active', show);
+        el.style.height = show ? `calc(${Math.min(h, 64)}px + var(--safe-top))` : '';
+        txt.textContent = refreshing ? '正在刷新…' : (h > 56 ? '松开刷新' : '下拉刷新');
+    }
+
+    function hasOpenModal() {
+        return !!document.querySelector('.modal:not([hidden])');
     }
 
     document.addEventListener('touchstart', (e) => {
-        if (refreshing) return;
+        if (refreshing || hasOpenModal()) return;
         if (window.scrollY <= 0 && e.touches.length === 1) {
             pulling = true;
             startY = e.touches[0].clientY;
@@ -935,21 +941,27 @@ function appendGrid(list) {
     document.addEventListener('touchmove', (e) => {
         if (!pulling || refreshing) return;
         const dy = e.touches[0].clientY - startY;
-        setHeight(dy > 0 ? dy * 0.5 : 0);
+        setHeight(dy > 6 ? dy * 0.5 : 0);
     }, { passive: true });
 
-    document.addEventListener('touchend', () => {
+    function finishPull() {
         if (!pulling) return;
         pulling = false;
         if (refreshing) return;
-        if (dist < 60) { setHeight(0); return; }
+        if (dist < 56) { setHeight(0); return; }
         refreshing = true;
-        setHeight(50);
+        setHeight(48);
         currentPage = 1;
         loadFiles().finally(() => {
             refreshing = false;
             setHeight(0);
         });
+    }
+
+    document.addEventListener('touchend', finishPull);
+    document.addEventListener('touchcancel', () => {
+        pulling = false;
+        if (!refreshing) setHeight(0);
     });
 })();
 
@@ -1480,15 +1492,92 @@ async function loadMoreForGallery() {
     renderGalleryMeta(galleryList[galleryIndex] || null);
 }
 
-function playVideo(id) {
+// ---------------- 视频画廊（支持上一个 / 下一个切换） ----------------
+let videoList = [];
+let videoIndex = -1;
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:12
+ * @description: 从当前已加载记录中筛选全部视频列表，供视频弹窗上下切换。
+ */
+function videoRecordsOf(records) {
+    return (records || []).filter((f) => f && f.fileType === 'VIDEO');
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:12
+ * @description: 更新视频弹窗的左右切换按钮状态与右上角序号显示。
+ */
+function renderVideoMeta() {
+    const total = videoList.length;
+    const multi = total > 1 && videoIndex >= 0;
+    const countEl = $('#vidCount');
+    if (countEl) {
+        countEl.textContent = multi ? `${videoIndex + 1} / ${total}` : '';
+        countEl.hidden = !multi;
+    }
+    const prev = $('#vidPrev');
+    const next = $('#vidNext');
+    const hasNextPage = currentPage < totalPages;
+    if (prev) prev.disabled = videoIndex <= 0;
+    if (next) next.disabled = videoIndex < 0 || (videoIndex >= total - 1 && !hasNextPage);
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:12
+ * @description: 播放指定索引的视频并刷新切换控件状态。
+ */
+function loadVideoAt(index) {
+    const file = videoList[index];
+    if (!file) return;
+    videoIndex = index;
     const v = $('#videoPlayer');
     const state = $('#videoState');
     if (state) state.hidden = true;
-    v.dataset.downloadUrl = mediaUrl(`/api/files/${id}/download`);
-    v.src = mediaUrl(`/api/files/${id}/play`);
+    v.pause();
+    v.dataset.downloadUrl = mediaUrl(`/api/files/${file.id}/download`);
+    v.src = mediaUrl(`/api/files/${file.id}/play`);
     v.load();
-    $('#videoModal').hidden = false;
+    v.play().catch(() => { /* 移动端非直接手势触发时由用户点播放 */ });
+    renderVideoMeta();
     fitVideoBox();
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:12
+ * @description: 切换到上一个或下一个视频，到达当前页末尾且有下一页时自动追加加载。
+ */
+async function stepVideo(delta) {
+    if (delta > 0 && videoIndex + 1 >= videoList.length && currentPage < totalPages) {
+        currentPage += 1;
+        const ok = await loadFiles({ append: true });
+        if (ok) {
+            videoList = videoRecordsOf(lastRecords);
+            renderVideoMeta();
+            if (videoIndex + 1 < videoList.length) loadVideoAt(videoIndex + 1);
+        } else {
+            currentPage -= 1;
+        }
+        return;
+    }
+    const target = videoIndex + delta;
+    if (target < 0 || target >= videoList.length) return;
+    loadVideoAt(target);
+}
+
+function playVideo(id) {
+    videoList = videoRecordsOf(lastRecords);
+    let idx = videoList.findIndex((f) => String(f.id) === String(id));
+    if (idx < 0) {
+        videoList = [{ id: id, fileType: 'VIDEO' }];
+        idx = 0;
+    }
+    $('#videoModal').hidden = false;
+    loadVideoAt(idx);
 }
 
 /**
@@ -3342,6 +3431,8 @@ $('#batchClear').onclick = clearSelection;
 // 图片画廊：箭头切换（换图与动画都在 showImage 里处理，两层交叉切换）
 $('#imgPrev').onclick = () => stepImage(-1);
 $('#imgNext').onclick = () => stepImage(1);
+if ($('#vidPrev')) $('#vidPrev').onclick = () => stepVideo(-1);
+if ($('#vidNext')) $('#vidNext').onclick = () => stepVideo(1);
 $('#imgRotate').onclick = rotateImage;
 if ($('#imgZoomIn')) $('#imgZoomIn').onclick = () => zoomImage(0.25);
 if ($('#imgZoomOut')) $('#imgZoomOut').onclick = () => zoomImage(-0.25);
@@ -3621,6 +3712,14 @@ document.addEventListener('keydown', (e) => {
             setZoom(1);
             return;
         }
+    }
+
+    // 视频弹窗打开时，左右方向键切换上一个 / 下一个视频
+    const videoOpen = $('#videoModal') && !$('#videoModal').hidden;
+    if (videoOpen && !typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        stepVideo(e.key === 'ArrowRight' ? 1 : -1);
+        return;
     }
 
     if (e.key === 'Escape') {
