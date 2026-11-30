@@ -4046,6 +4046,7 @@ body.pick .main { padding-bottom: 96px; }
 .m-filter-bar,
 .m-month-bar,
 .m-months,
+.m-load-more,
 .m-fab {
     display: none;
 }
@@ -4422,6 +4423,34 @@ body.pick .main { padding-bottom: 96px; }
     body[data-view="grid"]:not(.m-month-overview) .card-body,
     body[data-view="grid"]:not(.m-month-overview) .card-actions {
         display: none;
+    }
+
+    /* 手机端去掉传统分页栏，改为底部滑动自动加载下一页 */
+    .pagination {
+        display: none !important;
+    }
+
+    .m-load-more {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 18px 12px 10px;
+        font-size: 12.5px;
+        color: #868D98;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .m-load-more[hidden] { display: none; }
+    .m-load-more.more { cursor: pointer; }
+
+    .m-load-spin {
+        width: 14px;
+        height: 14px;
+        border: 2px solid #E2E4EA;
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: pullSpin .7s linear infinite;
     }
 
     /* ---- 5. 右下角悬浮蓝色 + 上传按钮 ---- */

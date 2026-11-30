@@ -27,6 +27,8 @@ let totalPages = 1;
 let totalCount = 0;
 let lastPageCount = 0;
 let lastRecords = [];
+let loadingMore = false;
+let listLoadSeq = 0;
 const selected = new Set();   // 当前勾选的文件 id
 let selectMode = false;        // 顶栏「多选」开关：开启后所有勾选框常显、批量条常驻
 let currentView = localStorage.getItem('cd_view') === 'list' ? 'list' : 'grid';
@@ -208,16 +210,19 @@ function renderStats() {
     if (c) c.textContent = groupsCache.length;
 }
 
-// ---------------- 列表（分页） ----------------
+// ---------------- 列表（分页 / 手机端无限滚动） ----------------
 async function loadFiles(opts) {
     const append = !!(opts && opts.append);
+    const seq = append ? listLoadSeq : ++listLoadSeq;
+    if (!append) loadingMore = false;
     let url = `/api/files?page=${currentPage}&size=${PAGE_SIZE}`;
     if (currentType) url += '&type=' + encodeURIComponent(currentType);
     if (currentKeyword) url += '&keyword=' + encodeURIComponent(currentKeyword);
     if (currentGroupId !== null) url += '&groupId=' + currentGroupId;
     if (currentDate) url += '&date=' + encodeURIComponent(currentDate);
     const res = await api(url);
-    if (res.code !== 0) { toast(res.message || '加载失败'); return; }
+    if (seq !== listLoadSeq) return false;
+    if (res.code !== 0) { toast(res.message || '加载失败'); return false; }
     const p = res.data || {};
     totalCount = p.total || 0;
     totalPages = p.pages || 0;
@@ -232,6 +237,7 @@ async function loadFiles(opts) {
         loadMonthGrid(); // 手机端按月相册聚合
     }
     syncMobileLayout();
+    return true;
 }
 
 // ---------------- 日期（相册按天分组） ----------------
@@ -575,6 +581,78 @@ function syncMobileLayout() {
     if (modeLabel) {
         modeLabel.textContent = mobileMonthMode ? '按月' : '标准';
     }
+
+    renderMobileLoadMore();
+    // 若当前屏未填满且仍有下一页，自动补拉下一页
+    if (isMobileTimeline() && !overview) {
+        requestAnimationFrame(maybeLoadMoreMobile);
+    }
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 22:46
+ * @description: 渲染手机端无限滚动底部状态提示（加载中 / 上拉加载更多 / 已显示全部）。
+ */
+function renderMobileLoadMore() {
+    const el = $('#loadMoreSentinel');
+    if (!el) return;
+    if (!isMobileTimeline() || isMonthOverviewActive() || !totalCount) {
+        el.hidden = true;
+        el.innerHTML = '';
+        return;
+    }
+    el.hidden = false;
+    if (loadingMore) {
+        el.className = 'm-load-more loading';
+        el.innerHTML = '<span class="m-load-spin"></span><span>正在加载更多…</span>';
+    } else if (currentPage < totalPages) {
+        el.className = 'm-load-more more';
+        el.innerHTML = `<span>上拉加载更多（${lastPageCount}/${totalCount}）</span>`;
+    } else {
+        el.className = 'm-load-more done';
+        el.innerHTML = `<span>已显示全部 ${totalCount} 项</span>`;
+    }
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 22:46
+ * @description: 手机端滑动到底部时自动请求下一页并追加到网格末尾，防止并发重复请求。
+ */
+async function loadNextPageMobile() {
+    if (!isMobileTimeline() || isMonthOverviewActive()) return;
+    if (loadingMore || currentPage >= totalPages || !totalCount) return;
+    loadingMore = true;
+    renderMobileLoadMore();
+    const prevPage = currentPage;
+    currentPage = prevPage + 1;
+    let ok = false;
+    try {
+        ok = await loadFiles({ append: true });
+    } finally {
+        if (!ok && currentPage === prevPage + 1) {
+            currentPage = prevPage;
+        }
+        loadingMore = false;
+        renderMobileLoadMore();
+    }
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 22:46
+ * @description: 检测滚动位置或哨兵元素是否接近视口底部，满足条件时触发手机端自动翻页。
+ */
+function maybeLoadMoreMobile() {
+    if (!isMobileTimeline() || isMonthOverviewActive()) return;
+    if (loadingMore || currentPage >= totalPages || !totalCount) return;
+    const el = $('#loadMoreSentinel');
+    if (!el || el.hidden) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.top <= window.innerHeight + 320) {
+        loadNextPageMobile();
+    }
 }
 
 /**
@@ -791,21 +869,6 @@ function appendGrid(list) {
     syncSelection();
     refreshDayHeads();
 }
-
-// 手机端：滑动到底部自动加载下一页（无限滚动），不再手动点「下一页」
-let loadingMore = false;
-function maybeLoadMore() {
-    const isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    if (!isTouch) return;
-    if (loadingMore) return;
-    if (currentPage >= totalPages) return;
-    const nearBottom = (window.innerHeight + window.scrollY) >= (document.documentElement.scrollHeight - 700);
-    if (!nearBottom) return;
-    loadingMore = true;
-    currentPage += 1;
-    loadFiles({ append: true }).finally(() => { loadingMore = false; });
-}
-window.addEventListener('scroll', maybeLoadMore, { passive: true });
 
 // 手机端：下拉刷新（回到顶部后继续下拉，松手重载第一页）
 (function () {
@@ -3374,6 +3437,18 @@ if (mobileUploadFab) {
     mobileUploadFab.onclick = () => openPicker(nativeAlbum ? '#mediaInput' : '#fileInput');
 }
 
+// 手机端无限滚动：IntersectionObserver 提前 320px 触发 + scroll 兜底 + 点击手动触发
+const loadMoreEl = $('#loadMoreSentinel');
+if (loadMoreEl) {
+    loadMoreEl.onclick = () => loadNextPageMobile();
+    if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+            if (entries.some((e) => e.isIntersecting)) loadNextPageMobile();
+        }, { rootMargin: '0px 0px 320px 0px' });
+        io.observe(loadMoreEl);
+    }
+}
+window.addEventListener('scroll', maybeLoadMoreMobile, { passive: true });
 window.addEventListener('resize', syncMobileLayout);
 
 // 退出登录
