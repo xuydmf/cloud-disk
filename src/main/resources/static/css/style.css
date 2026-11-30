@@ -4598,28 +4598,35 @@ body[data-view="list"] .grid-zoom-seg { display: none; }
 
 @media (max-width: 680px) {
     body[data-view="grid"],
-    body[data-view="grid"] .workspace {
+    body[data-view="grid"] .workspace,
+    body.m-month-overview,
+    body.m-month-overview .workspace {
         background: #FFFFFF;
     }
 
-    body[data-view="grid"] .topbar {
+    body[data-view="grid"] .topbar,
+    body.m-month-overview .topbar {
         background: rgba(255, 255, 255, .94);
         border-bottom-color: rgba(16, 18, 22, .05);
     }
 
     @supports (-webkit-touch-callout: none) {
-        body[data-view="grid"] .topbar {
+        body[data-view="grid"] .topbar,
+        body.m-month-overview .topbar {
             background: #FFFFFF;
         }
     }
 
     /* 手机端首屏更清爽：隐藏桌面级页面大标题与鼠标拖拽上传条（由右下角悬浮 + 按钮承接） */
     body[data-view="grid"] .page-head,
-    body[data-view="grid"] .dropzone {
+    body[data-view="grid"] .dropzone,
+    body.m-month-overview .page-head,
+    body.m-month-overview .dropzone {
         display: none;
     }
 
-    body[data-view="grid"] .main {
+    body[data-view="grid"] .main,
+    body.m-month-overview .main {
         padding: 10px 14px calc(88px + var(--safe-bottom));
     }
 

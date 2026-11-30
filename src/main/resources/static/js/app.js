@@ -2501,7 +2501,15 @@ function renderTransferDrawer() {
 
     const listEl = $('#tfList');
     if (!listEl) return;
-    const rows = transferTab === 'failed' ? failed : transferTasks;
+    // 排序：正在上传 > 等待中 > 失败待重试 > 已完成/秒传，确保正在传输的任务始终置顶
+    const stateRank = { uploading: 0, waiting: 1, failed: 2, done: 3, skipped: 3 };
+    const rows = (transferTab === 'failed' ? failed : transferTasks).slice().sort((a, b) => {
+        const ra = stateRank[a.state] ?? 9;
+        const rb = stateRank[b.state] ?? 9;
+        if (ra !== rb) return ra - rb;
+        // 进行中与等待中按入队顺序从先到后；已完成/失败按最新优先
+        return ra <= 1 ? (a.id - b.id) : (b.id - a.id);
+    });
     listEl.innerHTML = '';
 
     if (!rows.length) {
