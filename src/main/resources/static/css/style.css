@@ -1067,8 +1067,9 @@ body[data-view="list"] .day-head { grid-column: auto; }
    ============================================================ */
 
 .grid {
+    --grid-col: 208px;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(208px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--grid-col), 1fr));
     gap: 12px;
 }
 
@@ -1882,34 +1883,87 @@ body[data-view="list"] .list-head {
     color: #fff;
 }
 
-/* 图片预览右上角的「旋转」按钮：样式和关闭键一致，放在关闭键左边 */
-.media-btn {
+/* 图片预览右上角工具胶囊（缩小 / 比例重置 / 放大 / 旋转），样式与关闭键统一 */
+.media-tools {
     position: absolute;
     top: 12px;
     right: 52px;
     z-index: 3;
-    display: grid;
-    place-items: center;
-    width: 28px;
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
     height: 28px;
-    padding: 0;
+    padding: 0 4px;
     border: 1px solid rgba(255, 255, 255, .16);
-    border-radius: 50%;
-    background: rgba(255, 255, 255, .12);
+    border-radius: 999px;
+    background: rgba(16, 18, 22, .48);
     color: #fff;
-    cursor: pointer;
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    transition: background .14s var(--ease), border-color .14s var(--ease), transform .1s var(--ease);
 }
-.media-btn svg { width: 14px; height: 14px; }
-.media-btn:hover {
-    background: rgba(255, 255, 255, .24);
-    border-color: rgba(255, 255, 255, .30);
+
+.media-tool-btn,
+.media-tool-pct {
+    display: grid;
+    place-items: center;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    transition: background .14s var(--ease), opacity .14s var(--ease), transform .1s var(--ease);
 }
-.media-btn:active { transform: scale(.94); }
-@media (max-width: 560px) {
-    .media-btn { right: 46px; }
+
+.media-tool-btn { width: 24px; }
+.media-tool-btn svg { width: 13.5px; height: 13.5px; }
+
+.media-tool-pct {
+    min-width: 40px;
+    padding: 0 5px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .02em;
+    color: rgba(255, 255, 255, .92);
+}
+
+.media-tool-btn:hover:not(:disabled),
+.media-tool-pct:hover {
+    background: rgba(255, 255, 255, .18);
+}
+
+.media-tool-btn:active:not(:disabled),
+.media-tool-pct:active {
+    transform: scale(.94);
+}
+
+.media-tool-btn:disabled {
+    opacity: .35;
+    cursor: default;
+}
+
+.media-tool-sep {
+    width: 1px;
+    height: 12px;
+    margin: 0 3px;
+    background: rgba(255, 255, 255, .2);
+}
+
+.gallery-stage.zoomed { cursor: grab; }
+.gallery-stage.zoomed:active { cursor: grabbing; }
+
+@media (max-width: 680px) {
+    .media-tools {
+        top: calc(12px + var(--safe-top));
+        right: 56px;
+        height: 36px;
+        padding: 0 6px;
+    }
+    .media-tool-btn { width: 30px; height: 30px; }
+    .media-tool-pct { height: 30px; min-width: 44px; font-size: 11px; }
 }
 
 /* 视频弹窗必须给一个由视口决定的"舞台"尺寸。
@@ -4035,6 +4089,44 @@ body.pick .main { padding-bottom: 96px; }
 }
 @keyframes pullSpin {
     to { transform: rotate(360deg); }
+}
+
+/* ============================================================
+   PC 端列表精简：去掉文件名展示 + 网格图片缩放按钮
+   ============================================================ */
+
+body[data-view="list"] .grid-zoom-seg { display: none; }
+.grid-zoom-seg .seg-btn:disabled { opacity: .35; cursor: not-allowed; }
+.grid-zoom-seg .seg-btn:disabled:hover { color: var(--text-3); }
+
+@media (min-width: 681px) {
+    /* 电脑端网格与列表视图均去掉文件名显示，界面更聚焦图片本身 */
+    .card-name { display: none !important; }
+
+    .card-body { padding: 7px 10px 7px; }
+    .card-meta { padding-top: 0; }
+    .card-ai + .card-meta { padding-top: 4px; }
+
+    body[data-view="list"] .list-head {
+        grid-template-columns: 26px 52px minmax(0, 1fr) 156px;
+    }
+
+    body[data-view="list"] .list-head > :nth-child(3) {
+        display: none;
+    }
+
+    .grid.list .card {
+        grid-template-columns: 26px 52px minmax(0, 1fr) 156px;
+    }
+
+    .grid.list .card-thumb {
+        width: 52px;
+        height: 40px;
+    }
+}
+
+@media (max-width: 680px) {
+    .grid-zoom-seg { display: none; }
 }
 
 /* ============================================================

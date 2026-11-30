@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <title>云盘 · 文件工作台</title>
-<link rel="stylesheet" href="css/style.css?v=20261130c">
+<link rel="stylesheet" href="css/style.css?v=20261130d">
 </head>
 <body data-view="grid">
 
@@ -115,6 +115,15 @@
                     </button>
                     <button class="seg-btn" id="viewList" type="button" title="列表视图" aria-label="列表视图">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg>
+                    </button>
+                </div>
+
+                <div class="seg grid-zoom-seg" id="gridZoomSeg" role="group" aria-label="缩放图片大小">
+                    <button class="seg-btn" id="gridZoomOut" type="button" title="缩小图片" aria-label="缩小图片">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6"/></svg>
+                    </button>
+                    <button class="seg-btn" id="gridZoomIn" type="button" title="放大图片" aria-label="放大图片">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg>
                     </button>
                 </div>
 
@@ -274,9 +283,19 @@
         <button class="modal-close" type="button" data-close="imageModal" aria-label="关闭">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
-        <button class="media-btn" id="imgRotate" type="button" aria-label="旋转" title="旋转">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-        </button>
+        <div class="media-tools" role="group" aria-label="图片缩放与旋转">
+            <button class="media-tool-btn" id="imgZoomOut" type="button" aria-label="缩小" title="缩小（-）">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 12h12"/></svg>
+            </button>
+            <button class="media-tool-pct" id="imgZoomReset" type="button" aria-label="重置缩放" title="重置为 100%（0）">100%</button>
+            <button class="media-tool-btn" id="imgZoomIn" type="button" aria-label="放大" title="放大（+）">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>
+            </button>
+            <span class="media-tool-sep"></span>
+            <button class="media-tool-btn" id="imgRotate" type="button" aria-label="旋转" title="旋转">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+        </div>
         <!-- 两层叠着放：下一张先解到隐藏层，解码完再切上来，换图时不会出现空帧和重排 -->
         <img id="imagePreview" class="gal-layer" alt="预览">
         <img id="imagePreviewB" class="gal-layer" alt="" hidden>
@@ -391,6 +410,6 @@
 <script src="js/dialog.js"></script>
 <script src="js/api-bridge.js?v=20261112b"></script>
 <script src="js/native.js?v=20261130a"></script>
-<script src="js/app.js?v=20261130c"></script>
+<script src="js/app.js?v=20261130d"></script>
 </body>
 </html>

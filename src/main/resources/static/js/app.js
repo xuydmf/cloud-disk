@@ -1205,6 +1205,47 @@ function applyViewTransform() {
     const b = $('#imagePreviewB');
     if (a) a.style.transform = t;
     if (b) b.style.transform = t;
+    syncZoomUi();
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 22:55
+ * @description: 同步图片预览缩放比例文本、放大/缩小按钮禁用态及舞台抓手样式。
+ */
+function syncZoomUi() {
+    const pct = $('#imgZoomReset');
+    const zin = $('#imgZoomIn');
+    const zout = $('#imgZoomOut');
+    const stage = $('#galleryStage');
+    if (pct) pct.textContent = Math.round(viewScale * 100) + '%';
+    if (zin) zin.disabled = viewScale >= 5.99;
+    if (zout) zout.disabled = viewScale <= 0.51;
+    if (stage) stage.classList.toggle('zoomed', viewScale > 1.01);
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 22:55
+ * @description: 设置图片预览缩放倍数（范围 0.5x~6x），缩回 1x 及以下时自动归中平移偏移。
+ */
+function setZoom(nextScale) {
+    const clamped = Math.min(6, Math.max(0.5, Math.round(nextScale * 100) / 100));
+    viewScale = clamped;
+    if (viewScale <= 1.01) {
+        viewTX = 0;
+        viewTY = 0;
+    }
+    applyViewTransform();
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 22:55
+ * @description: 按步长放大或缩小当前预览图片。
+ */
+function zoomImage(delta) {
+    setZoom(viewScale + delta);
 }
 
 function resetViewTransform() {
@@ -1218,6 +1259,44 @@ function resetViewTransform() {
 function rotateImage() {
     viewRot = (viewRot + 90) % 360;
     applyViewTransform();
+}
+
+// ---------------- PC 端网格缩略图缩放 ----------------
+const GRID_ZOOM_STEPS = [148, 178, 208, 260, 328];
+let gridZoomIdx = (() => {
+    try {
+        const saved = Number(localStorage.getItem('cd_grid_zoom'));
+        return Number.isInteger(saved) && saved >= 0 && saved < GRID_ZOOM_STEPS.length ? saved : 2;
+    } catch (e) {
+        return 2;
+    }
+})();
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 22:55
+ * @description: 应用当前 PC 端网格缩略图档位并更新顶栏放大/缩小按钮状态。
+ */
+function applyGridZoom() {
+    const grid = $('#grid');
+    if (grid) grid.style.setProperty('--grid-col', GRID_ZOOM_STEPS[gridZoomIdx] + 'px');
+    const zin = $('#gridZoomIn');
+    const zout = $('#gridZoomOut');
+    if (zin) zin.disabled = gridZoomIdx >= GRID_ZOOM_STEPS.length - 1;
+    if (zout) zout.disabled = gridZoomIdx <= 0;
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 22:55
+ * @description: 调整 PC 端网格图片缩略图尺寸档位并持久化到本地存储。
+ */
+function stepGridZoom(delta) {
+    const next = Math.min(GRID_ZOOM_STEPS.length - 1, Math.max(0, gridZoomIdx + delta));
+    if (next === gridZoomIdx) return;
+    gridZoomIdx = next;
+    try { localStorage.setItem('cd_grid_zoom', String(gridZoomIdx)); } catch (e) { /* 忽略 */ }
+    applyGridZoom();
 }
 /**
  * 预解码缓存：url → Promise<HTMLImageElement|null>。
@@ -3230,8 +3309,27 @@ $('#batchClear').onclick = clearSelection;
 $('#imgPrev').onclick = () => stepImage(-1);
 $('#imgNext').onclick = () => stepImage(1);
 $('#imgRotate').onclick = rotateImage;
+if ($('#imgZoomIn')) $('#imgZoomIn').onclick = () => zoomImage(0.25);
+if ($('#imgZoomOut')) $('#imgZoomOut').onclick = () => zoomImage(-0.25);
+if ($('#imgZoomReset')) $('#imgZoomReset').onclick = () => setZoom(1);
+if ($('#gridZoomIn')) $('#gridZoomIn').onclick = () => stepGridZoom(1);
+if ($('#gridZoomOut')) $('#gridZoomOut').onclick = () => stepGridZoom(-1);
 
 const galleryStageEl = $('#galleryStage');
+if (galleryStageEl) {
+    // 鼠标滚轮缩放预览图片
+    galleryStageEl.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const step = e.deltaY < 0 ? 0.2 : -0.2;
+        zoomImage(step);
+    }, { passive: false });
+
+    // 双击在 100% 和 200% 之间快速切换
+    galleryStageEl.addEventListener('dblclick', (e) => {
+        if (e.target && e.target.closest && e.target.closest('button')) return;
+        setZoom(viewScale > 1.05 ? 1 : 2);
+    });
+}
 
 // 加载态面板：只有失败时才可以点，点一下重新走一遍回退链
 $('#imgState').onclick = () => {
@@ -3466,12 +3564,29 @@ document.addEventListener('keydown', (e) => {
         return;
     }
 
-    // 图片预览打开时，左右方向键切换
+    // 图片预览打开时，左右方向键切换，+/- 缩放，0 重置
     const imageOpen = $('#imageModal') && !$('#imageModal').hidden;
-    if (imageOpen && !typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-        e.preventDefault();
-        stepImage(e.key === 'ArrowRight' ? 1 : -1);
-        return;
+    if (imageOpen && !typing) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            stepImage(e.key === 'ArrowRight' ? 1 : -1);
+            return;
+        }
+        if (e.key === '+' || e.key === '=') {
+            e.preventDefault();
+            zoomImage(0.25);
+            return;
+        }
+        if (e.key === '-' || e.key === '_') {
+            e.preventDefault();
+            zoomImage(-0.25);
+            return;
+        }
+        if (e.key === '0') {
+            e.preventDefault();
+            setZoom(1);
+            return;
+        }
     }
 
     if (e.key === 'Escape') {
@@ -3491,6 +3606,7 @@ document.addEventListener('keydown', (e) => {
     const me = await loadCurrentUser();
     if (!me) return;
     applyView();
+    applyGridZoom();
     loadGroups();
     loadFiles();
     loadRecycleBadge();
