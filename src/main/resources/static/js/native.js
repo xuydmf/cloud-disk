@@ -192,14 +192,15 @@
     }
 
     /**
-     * 自定义相册（原生 Swift 组件）：按日期分组、多选、点「添加」立即关。
-     * 返回文件路径；照片由 JS 读取后压缩，视频交给 FileTransfer。
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:49
+     * @description: 打开自定义原生相册，优先以 lazy 模式返回轻量资源清单，避免一次性导出触发 iOS OOM。
      */
     async function pickAlbum() {
         if (!canPickAlbum()) return [];
         let res;
         try {
-            res = await PhotoAlbum.pick({});
+            res = await PhotoAlbum.pick({ lazy: true });
         } catch (e) {
             if (/cancel/i.test((e && e.message) || '')) return [];
             throw e;
@@ -208,6 +209,18 @@
         const files = (res && res.files) || [];
         return files.map(function (f) {
             const date = Date.parse(f.creationDate || '') || Date.now();
+            // 新版原生相册（lazy=true）：仅返回轻量 assetId，由上传流水线逐张按需导出并即时清理
+            if (f.assetId && typeof PhotoAlbum.exportAsset === 'function') {
+                return {
+                    nativeAsset: true,
+                    assetId: f.assetId,
+                    isVideo: !!f.isVideo,
+                    name: f.name || (f.isVideo ? 'video.mov' : 'image.jpg'),
+                    size: f.size || 0,
+                    type: f.type || (f.isVideo ? 'video/quicktime' : 'image/jpeg'),
+                    lastModified: date
+                };
+            }
             let webPath = f.webPath || f.path;
             if (!f.webPath) {
                 try {
@@ -219,6 +232,7 @@
             if (f.isVideo) {
                 return {
                     nativePath: f.path,
+                    tempPath: f.path,
                     name: f.name || 'video',
                     size: f.size || 0,
                     type: f.type || 'video/quicktime',
@@ -227,6 +241,7 @@
             }
             return {
                 nativePhoto: true,
+                tempPath: f.path,
                 webPath: webPath,
                 name: f.name || 'image.jpg',
                 size: f.size || 0,
@@ -234,6 +249,49 @@
                 lastModified: date
             };
         });
+    }
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:49
+     * @description: 按需导出单张相册资源到原生临时目录并返回文件元信息。
+     */
+    async function exportAsset(assetId) {
+        if (!PhotoAlbum || typeof PhotoAlbum.exportAsset !== 'function') {
+            throw new Error('当前安装包不支持按需导出');
+        }
+        const f = await PhotoAlbum.exportAsset({ id: assetId });
+        let webPath = f.webPath || f.path;
+        if (!f.webPath && f.path) {
+            try {
+                webPath = window.Capacitor.convertFileSrc(f.path);
+            } catch (e) {
+                // 保留原始路径
+            }
+        }
+        return {
+            path: f.path,
+            webPath: webPath,
+            name: f.name || (f.isVideo ? 'video.mov' : 'image.jpg'),
+            size: f.size || 0,
+            type: f.type || (f.isVideo ? 'video/quicktime' : 'image/jpeg'),
+            creationDate: f.creationDate || '',
+            isVideo: !!f.isVideo
+        };
+    }
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:49
+     * @description: 上传结束后清理单张原生临时文件，避免临时目录无限膨胀。
+     */
+    async function cleanupFile(path) {
+        if (!path || !PhotoAlbum || typeof PhotoAlbum.cleanupFile !== 'function') return;
+        try {
+            await PhotoAlbum.cleanupFile({ path: path });
+        } catch (e) {
+            // 清理失败不影响主流程
+        }
     }
 
     /** 把一张相册照片读成 Blob（上传流水线轮到它时才调用） */
@@ -298,6 +356,8 @@
         canPickVideos: canPickVideos,
         canUpload: canUpload,
         pickAlbum: pickAlbum,
+        exportAsset: exportAsset,
+        cleanupFile: cleanupFile,
         pickPhotos: pickPhotos,
         pickVideos: pickVideos,
         readFile: readFile,

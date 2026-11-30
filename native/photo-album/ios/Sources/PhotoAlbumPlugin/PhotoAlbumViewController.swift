@@ -60,7 +60,16 @@ final class PhotoAlbumViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        imageManager.stopCachingImagesForAllAssets()
+    }
+
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        imageManager.stopCachingImagesForAllAssets()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -315,6 +324,10 @@ final class PhotoAlbumViewController: UIViewController {
     @objc private func closeTapped() {
         guard !finishing else { return }
         finishing = true
+        imageManager.stopCachingImagesForAllAssets()
+        sections.removeAll()
+        selected.removeAll()
+        selectedIDs.removeAll()
         dismiss(animated: true) { [weak self] in
             self?.onCancel?()
         }
@@ -324,7 +337,11 @@ final class PhotoAlbumViewController: UIViewController {
         guard !finishing, !selected.isEmpty else { return }
         finishing = true
         let assets = selected
-        // 关键：先关窗，再在插件里后台导出
+        imageManager.stopCachingImagesForAllAssets()
+        sections.removeAll()
+        selected.removeAll()
+        selectedIDs.removeAll()
+        // 关键：先关窗，再在插件里按需导出
         dismiss(animated: true) { [weak self] in
             self?.onDone?(assets)
         }

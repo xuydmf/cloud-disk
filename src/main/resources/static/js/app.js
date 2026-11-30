@@ -1865,8 +1865,45 @@ async function doUpload(fileList) {
      * 一张压完立刻发出去，网络在跑的时候 CPU 压下一张，互不等待。
      */
     const prepare = async (item) => {
+        // 新版原生相册（lazy=true）：选完只带 assetId，轮到这一张才通知原生按需导出单张，
+        // 避免一次性把 150+ 张全尺寸 HEIC 全部解进内存或写爆临时目录。
+        if (item.f && item.f.nativeAsset) {
+            st.label = '导出 ' + (item.f.name || '');
+            ctx.paint();
+            const exported = await window.NativeShell.exportAsset(item.f.assetId);
+            item.tempPath = exported.path;
+            const lastModified = Date.parse(exported.creationDate || '') || item.f.lastModified || Date.now();
+            if (exported.size && exported.size !== item.size) {
+                ctx.addTotal(exported.size - item.size);
+                item.size = exported.size;
+            }
+            if (exported.isVideo) {
+                return {
+                    nativePath: exported.path,
+                    name: exported.name || item.f.name || 'video.mov',
+                    size: exported.size || item.size || 0,
+                    type: exported.type || item.type || 'video/quicktime',
+                    lastModified: lastModified
+                };
+            }
+            st.label = '读取 ' + (exported.name || item.f.name || '');
+            ctx.paint();
+            const blob = await window.NativeShell.readFile(exported.webPath);
+            const file = new File([blob], exported.name || item.f.name || 'image.jpg', {
+                type: exported.type || blob.type || 'image/jpeg',
+                lastModified: lastModified
+            });
+            if (file.size !== item.size) {
+                ctx.addTotal(file.size - item.size);
+                item.size = file.size;
+            }
+            item.f = file;
+            return { blob: file, name: file.name, size: file.size, type: file.type };
+        }
+
         // 原生相册的视频：几百 MB 的东西一旦读进 JS 就是灾难，原样带着路径交给原生上传
         if (item.f && item.f.nativePath) {
+            if (item.f.tempPath) item.tempPath = item.f.tempPath;
             return {
                 nativePath: item.f.nativePath,
                 name: item.f.name || 'video',
@@ -1897,6 +1934,7 @@ async function doUpload(fileList) {
         // 原生相册的照片：轮到它时才读进内存。一次只读一张，
         // 而不是把整批 20 张先变成 60MB Blob 压在 WKWebView 里。
         if (item.f && item.f.nativePhoto) {
+            if (item.f.tempPath) item.tempPath = item.f.tempPath;
             st.label = '读取 ' + (item.f.name || '');
             ctx.paint();
             const blob = await window.NativeShell.readFile(item.f.webPath);
@@ -1919,6 +1957,7 @@ async function doUpload(fileList) {
         for (;;) {
             const item = await take();
             if (!item) return;
+            const fallbackName = (item.f && item.f.name) || 'file';
             let job = null;
             try {
                 // 压缩可能改变大小，所以先压再决定走直传还是分片：
@@ -1948,13 +1987,22 @@ async function doUpload(fileList) {
             } catch (e) {
                 // 进度按「实际发出去的字节」算：跳过重复的那张也压过了，
                 // 用压缩后的 size，进度条才不会出现「已传 > 总量」的怪数字
-                const info = job || { name: item.f.name, size: item.size };
+                const info = job || { name: fallbackName, size: item.size };
                 if (e && e.duplicate) {
                     st.skipped += 1;
                     ctx.fail(item.idx, info, null, e.message);
                 } else {
                     ctx.fail(item.idx, info, e);
                 }
+            } finally {
+                // 传完一张立刻删除原生临时文件并解除 Blob/File 强引用，
+                // 让 WKWebView 和磁盘占用保持常量级（支持 150~1000+ 张批量上传）
+                const tempPath = item.tempPath || (item.f && item.f.tempPath);
+                if (tempPath && window.NativeShell && typeof window.NativeShell.cleanupFile === 'function') {
+                    window.NativeShell.cleanupFile(tempPath);
+                }
+                item.f = null;
+                job = null;
             }
             st.label = '';
             ctx.paint(true);
@@ -1963,9 +2011,12 @@ async function doUpload(fileList) {
 
     perfStart(files.length);
     try {
+        // 原生 iOS 批量上传限制为 2 路并发，避免 WKWebView 同时持有过多全尺寸大图 Blob/ArrayBuffer
+        const hasNativeBatch = files.some((f) => f && (f.nativeAsset || f.nativePhoto || f.nativePath));
+        const concurrency = hasNativeBatch ? 2 : SIMPLE_CONCURRENCY;
         // 读线程和上传线程同时开跑：不能先 await reader，否则又变回「全部读完才开始传」
         const pool = Promise.all(
-            Array.from({ length: Math.min(SIMPLE_CONCURRENCY, files.length) }, worker));
+            Array.from({ length: Math.min(concurrency, files.length) }, worker));
         await Promise.all([reader, pool]);
         ctx.paint(true);
         // 让 100% 停一下再收起，否则进度条一闪而过，用户不知道到底传完了没有

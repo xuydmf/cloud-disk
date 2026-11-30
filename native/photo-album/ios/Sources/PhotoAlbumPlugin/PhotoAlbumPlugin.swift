@@ -1,5 +1,6 @@
 import Foundation
 import Capacitor
+import ImageIO
 import Photos
 import UIKit
 import UniformTypeIdentifiers
@@ -12,8 +13,10 @@ import UniformTypeIdentifiers
  *   · chooseFromGallery 是 IONCAMR 自绘相册，关窗前要等整批导出。
  *
  * 这里自己用 UICollectionView + PHAsset 画相册：
- *   · 点「添加」先 dismiss，再在后台逐张写临时文件，最后才 resolve；
- *   · 照片给 webPath（JS 读字节后压缩），视频给 file:// 路径（FileTransfer 直传）。
+ *   · lazy=true（推荐）：点「添加」先 dismiss，立即返回轻量 asset 元数据列表（0 磁盘/0 解码内存），
+ *     上传流水线轮到哪张再调用 exportAsset 按需导出单张、传完调用 cleanupFile 立即删临时文件；
+ *     一次选 150~1000+ 张也不会触发 iOS Jetsam 内存闪退。
+ *   · lazy=false（兼容旧前端）：在后台串行 + autoreleasepool + ImageIO 流式转码导出。
  */
 @objc(PhotoAlbumPlugin)
 public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -22,12 +25,17 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "PhotoAlbum"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "pick", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "exportAsset", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cleanupFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "checkPermissions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestPermissions", returnType: CAPPluginReturnPromise)
     ]
 
     private var call: CAPPluginCall?
     private var album: PhotoAlbumViewController?
+
+    /// 串行导出队列：确保同一时刻最多只解码 1 张全尺寸大图，彻底避免并发解码叠加峰值内存。
+    private let exportQueue = DispatchQueue(label: "com.example.clouddisk.photo-album.export", qos: .userInitiated)
 
     @objc override public func checkPermissions(_ call: CAPPluginCall) {
         call.resolve(["photos": permissionState()])
@@ -57,6 +65,68 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:48
+     * @description: 按需导出单张相册资源到临时文件，配合串行队列与 autoreleasepool 控制内存峰值。
+     */
+    @objc func exportAsset(_ call: CAPPluginCall) {
+        guard let assetId = call.getString("id"), !assetId.isEmpty else {
+            call.reject("缺少资源 ID")
+            return
+        }
+        let dir = Self.tempDirectory()
+        exportQueue.async { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { call.reject("插件已释放") }
+                return
+            }
+            var exported: [String: Any]?
+            autoreleasepool {
+                let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [assetId], options: nil)
+                guard let asset = fetched.firstObject else { return }
+                exported = self.write(asset: asset, to: dir)
+            }
+            DispatchQueue.main.async {
+                guard var item = exported else {
+                    call.reject("导出照片失败")
+                    return
+                }
+                if let path = item["path"] as? String,
+                   let url = URL(string: path),
+                   let web = self.bridge?.portablePath(fromLocalURL: url) {
+                    item["webPath"] = web.absoluteString
+                }
+                call.resolve(item)
+            }
+        }
+    }
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:48
+     * @description: 删除已上传完成的单个临时文件，避免批量上传时临时目录撑爆设备存储。
+     */
+    @objc func cleanupFile(_ call: CAPPluginCall) {
+        let rawPath = call.getString("path") ?? ""
+        guard !rawPath.isEmpty else {
+            call.resolve()
+            return
+        }
+        let dirPath = Self.tempDirectory().standardizedFileURL.path
+        let targetURL: URL
+        if rawPath.hasPrefix("file://"), let u = URL(string: rawPath) {
+            targetURL = u.standardizedFileURL
+        } else {
+            targetURL = URL(fileURLWithPath: rawPath).standardizedFileURL
+        }
+        // 安全限制：只允许删除插件自己临时目录下的文件
+        if targetURL.path.hasPrefix(dirPath) {
+            try? FileManager.default.removeItem(at: targetURL)
+        }
+        call.resolve()
+    }
+
     private func handlePick(_ call: CAPPluginCall) {
         guard self.call == nil, self.album == nil else {
             call.reject("相册选择尚未结束")
@@ -64,11 +134,12 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let rawLimit = call.getInt("limit") ?? 0
         let limit = rawLimit > 0 ? rawLimit : Int.max
+        let lazy = call.getBool("lazy") ?? false
         self.call = call
 
         switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
         case .authorized, .limited:
-            present(limit: limit, call: call)
+            present(limit: limit, lazy: lazy, call: call)
         case .notDetermined:
             PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] result in
                 DispatchQueue.main.async {
@@ -77,7 +148,7 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
                         return
                     }
                     if result == .authorized || result == .limited {
-                        self.present(limit: limit, call: call)
+                        self.present(limit: limit, lazy: lazy, call: call)
                     } else {
                         self.call = nil
                         call.reject("没有相册访问权限")
@@ -90,7 +161,7 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private func present(limit: Int, call: CAPPluginCall) {
+    private func present(limit: Int, lazy: Bool, call: CAPPluginCall) {
         // 已在主线程调用
         guard let bridge = self.bridge, let host = bridge.viewController else {
             self.call = nil
@@ -110,10 +181,55 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("User cancelled photos app")
         }
         album.onDone = { [weak self] assets in
-            self?.export(assets: assets, call: call)
+            if lazy {
+                self?.resolveLazy(assets: assets, call: call)
+            } else {
+                self?.export(assets: assets, call: call)
+            }
         }
         self.album = album
         host.present(album, animated: true, completion: nil)
+    }
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:48
+     * @description: 懒导出模式：立即返回选中资源的轻量元数据列表，避免一次性全量解码导致 OOM。
+     */
+    private func resolveLazy(assets: [PHAsset], call: CAPPluginCall) {
+        self.album = nil
+        guard !assets.isEmpty else {
+            self.call = nil
+            call.reject("没有选择照片")
+            return
+        }
+        exportQueue.async {
+            // 仅读取轻量元信息，不解码像素、不写磁盘；用 autoreleasepool 保证大量 asset 零堆积
+            let isoFormatter = ISO8601DateFormatter()
+            var items: [[String: Any]] = []
+            items.reserveCapacity(assets.count)
+            for asset in assets {
+                autoreleasepool {
+                    let isVideo = asset.mediaType == .video
+                    let date = asset.creationDate ?? Date()
+                    let prefix = isVideo ? "VID" : "IMG"
+                    let ext = isVideo ? "mov" : "jpg"
+                    let name = "\(prefix)_\(Self.stampFormatter.string(from: date))_\(UUID().uuidString.prefix(6)).\(ext)"
+                    items.append([
+                        "assetId": asset.localIdentifier,
+                        "name": name,
+                        "size": 0,
+                        "type": isVideo ? "video/quicktime" : "image/jpeg",
+                        "creationDate": isoFormatter.string(from: date),
+                        "isVideo": isVideo
+                    ])
+                }
+            }
+            DispatchQueue.main.async {
+                self.call = nil
+                call.resolve(["files": items])
+            }
+        }
     }
 
     private func export(assets: [PHAsset], call: CAPPluginCall) {
@@ -123,14 +239,17 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("没有选择照片")
             return
         }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("photo-album", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = Self.tempDirectory()
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        exportQueue.async {
             var files: [[String: Any]] = []
+            files.reserveCapacity(assets.count)
             for asset in assets {
-                if let file = self.write(asset: asset, to: dir) {
-                    files.append(file)
+                // 关键：每张包裹在 autoreleasepool 内，防止批量导出时 Obj-C 临时位图累积触发 Jetsam 闪退
+                autoreleasepool {
+                    if let file = self.write(asset: asset, to: dir) {
+                        files.append(file)
+                    }
                 }
             }
             DispatchQueue.main.async {
@@ -155,8 +274,19 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:48
+     * @description: 获取并确保插件临时导出目录存在。
+     */
+    private static func tempDirectory() -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("photo-album", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     /// 把 PHAsset 的原文件写到临时目录。视频走 PHAssetResourceManager，不进 JS；
-    /// 照片里 HEIC/HEIF 会在本机用 iOS 原生解码转成最高质量 JPEG（网格/HDR 也能解），
+    /// 照片里 HEIC/HEIF 优先用 ImageIO 流式转码直接写盘（不经 UIImage，极低内存峰值），
     /// 其他格式直接导出原文件。
     private func write(asset: PHAsset, to dir: URL) -> [String: Any]? {
         let resources = PHAssetResource.assetResources(for: asset)
@@ -176,25 +306,20 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         let base = "\(prefix)_\(Self.stampFormatter.string(from: date))_\(UUID().uuidString.prefix(6))"
         let iso = ISO8601DateFormatter().string(from: date)
 
-        // HEIC/HEIF：服务端和电脑浏览器都解不了网格 HDR HEIC，改用 iOS 原生解码
-        // 输出全尺寸、最高质量 JPEG —— 只换容器，不缩小、不降质。
+        // HEIC/HEIF：服务端和电脑浏览器都解不了网格 HDR HEIC，改用 iOS 原生 ImageIO
+        // 直接流式转码写 JPEG 文件（0.92 质量视觉无损，内存与体积大幅低于 1.0 UIImage 方案）。
         let lowerExt = ext.lowercased()
         if asset.mediaType == .image && (lowerExt == "heic" || lowerExt == "heif") {
-            if let data = Self.fullQualityJpegData(for: asset) {
-                let dest = dir.appendingPathComponent("\(base).jpg")
-                do {
-                    try data.write(to: dest)
-                    return [
-                        "path": dest.absoluteString,
-                        "name": "\(base).jpg",
-                        "size": data.count,
-                        "type": "image/jpeg",
-                        "creationDate": iso,
-                        "isVideo": false
-                    ]
-                } catch {
-                    // 写失败就退回下面的原始导出
-                }
+            let dest = dir.appendingPathComponent("\(base).jpg")
+            if let size = Self.transcodeHeicToJpegFile(asset: asset, dest: dest) {
+                return [
+                    "path": dest.absoluteString,
+                    "name": "\(base).jpg",
+                    "size": size,
+                    "type": "image/jpeg",
+                    "creationDate": iso,
+                    "isVideo": false
+                ]
             }
         }
 
@@ -211,6 +336,7 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         semaphore.wait()
         if writeError != nil {
+            try? FileManager.default.removeItem(at: dest)
             return nil
         }
 
@@ -229,24 +355,70 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         ]
     }
 
-    /// 用 PHImageManager 把 HEIC/HEIF 解码成全尺寸 UIImage，再输出最高质量 JPEG。
-    /// PHImageManager 会透明地重建网格、套用 HDR 增益图，得到的就是相册里看到的样子。
-    private static func fullQualityJpegData(for asset: PHAsset) -> Data? {
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.resizeMode = .none
-        options.isNetworkAccessAllowed = true
-        options.isSynchronous = true
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 17:48
+     * @description: 使用 ImageIO 将 HEIC/HEIF 照片直接流式转码写入目标 JPEG 文件，避免全尺寸 UIImage 驻留内存。
+     */
+    private static func transcodeHeicToJpegFile(asset: PHAsset, dest: URL) -> Int64? {
+        // 优先走 requestImageDataAndOrientation + CGImageSource -> CGImageDestination：
+        // 直接保留原始 EXIF/方向并流式编码到磁盘，不分配未压缩 RGBA 位图，内存占用最低。
+        let dataOptions = PHImageRequestOptions()
+        dataOptions.deliveryMode = .highQualityFormat
+        dataOptions.isNetworkAccessAllowed = true
+        dataOptions.isSynchronous = true
 
-        var image: UIImage?
-        PHImageManager.default().requestImage(for: asset,
-                                              targetSize: PHImageManagerMaximumSize,
-                                              contentMode: .aspectFit,
-                                              options: options) { img, _ in
-            image = img
+        var rawData: Data?
+        PHImageManager.default().requestImageDataAndOrientation(for: asset, options: dataOptions) { data, _, _, _ in
+            rawData = data
         }
-        guard let image = image else { return nil }
-        return image.jpegData(compressionQuality: 1.0)
+
+        if let data = rawData,
+           let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+            let props: [CFString: Any] = [
+                kCGImageDestinationLossyCompressionQuality: 0.92
+            ]
+            CGImageDestinationAddImageFromSource(destination, source, 0, props as CFDictionary)
+            if CGImageDestinationFinalize(destination) {
+                let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
+                if let size = (attrs?[.size] as? NSNumber)?.int64Value, size > 0 {
+                    return size
+                }
+            }
+            try? FileManager.default.removeItem(at: dest)
+        }
+
+        // 兜底：极少数特殊格式走 PHImageManager 解码成 CGImage 后直接写盘
+        return autoreleasepool {
+            let imgOptions = PHImageRequestOptions()
+            imgOptions.deliveryMode = .highQualityFormat
+            imgOptions.resizeMode = .none
+            imgOptions.isNetworkAccessAllowed = true
+            imgOptions.isSynchronous = true
+
+            var cgImage: CGImage?
+            PHImageManager.default().requestImage(for: asset,
+                                                  targetSize: PHImageManagerMaximumSize,
+                                                  contentMode: .aspectFit,
+                                                  options: imgOptions) { img, _ in
+                cgImage = img?.cgImage
+            }
+            guard let cgImage,
+                  let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+                return nil
+            }
+            let props: [CFString: Any] = [
+                kCGImageDestinationLossyCompressionQuality: 0.92
+            ]
+            CGImageDestinationAddImage(destination, cgImage, props as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else {
+                try? FileManager.default.removeItem(at: dest)
+                return nil
+            }
+            let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
+            return (attrs?[.size] as? NSNumber)?.int64Value
+        }
     }
 
     private static let stampFormatter: DateFormatter = {
