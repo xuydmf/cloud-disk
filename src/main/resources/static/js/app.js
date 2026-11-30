@@ -7,6 +7,8 @@ let currentGroupId = null;   // null=全部, 0=未分组, >0=指定分组
 let currentDate = null;      // null=不限日期，'YYYY-MM'=按月，'YYYY-MM-DD'=按天
 let dateList = [];           // 日期条数据：[{day, count, size}]，按日期倒序
 let monthList = [];          // 月份聚合数据：[{month, count, size, coverId}]，按月份倒序
+let allAlbumCoverId = null;  // 「全部照片」相册封面缓存，切换分组时保持封面不闪烁
+let allAlbumTotal = 0;       // 「全部照片」总数缓存
 let mobileMonthMode = (() => {
     try { return localStorage.getItem('cd_mobile_mode') !== 'flat'; } catch (e) { return true; }
 })();
@@ -374,6 +376,12 @@ async function loadMonthGrid() {
         size: Number(m.size || 0),
         coverId: m.coverId || null
     }));
+    // 处于「全部」无筛选态时记住最新封面与总数，切到其他分组时「全部照片」卡片依然有封面
+    if (currentGroupId === null && !currentType && !currentKeyword) {
+        allAlbumTotal = monthList.reduce((s, m) => s + m.count, 0);
+        const firstWithCover = monthList.find((m) => m.coverId);
+        allAlbumCoverId = firstWithCover ? firstWithCover.coverId : null;
+    }
     // 若当前选中的月份已被清空，自动退回月份总览
     if (currentDate && currentDate.length === 7 && !monthList.some((m) => m.month === currentDate)) {
         currentDate = null;
@@ -384,6 +392,30 @@ async function loadMonthGrid() {
     renderMonthGrid();
     renderMobileAlbums();
     syncMobileLayout();
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:04
+ * @description: 创建带鉴权与自动回退的封面图片元素（优先 /thumb，失败自动回退 /raw）。
+ */
+function buildCoverImg(primaryUrl, fallbackUrl, alt, onGiveUp) {
+    const img = document.createElement('img');
+    img.src = mediaUrl(primaryUrl);
+    img.alt = alt || '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    let triedFallback = false;
+    img.onerror = () => {
+        if (!triedFallback && fallbackUrl) {
+            triedFallback = true;
+            img.src = mediaUrl(fallbackUrl);
+            return;
+        }
+        img.remove();
+        if (onGiveUp) onGiveUp();
+    };
+    return img;
 }
 
 /**
@@ -424,15 +456,12 @@ function renderMonthGrid() {
             card.setAttribute('aria-label', `${m.info.full}，共 ${m.count} 项`);
 
             if (m.coverId) {
-                const img = document.createElement('img');
-                img.src = `/api/files/${m.coverId}/thumb`;
-                img.alt = m.info.full;
-                img.loading = 'lazy';
-                img.decoding = 'async';
-                img.onerror = () => {
-                    img.remove();
-                    card.classList.add('no-cover');
-                };
+                const img = buildCoverImg(
+                    `/api/files/${m.coverId}/thumb`,
+                    `/api/files/${m.coverId}/raw`,
+                    m.info.full,
+                    () => card.classList.add('no-cover')
+                );
                 card.appendChild(img);
             } else {
                 card.classList.add('no-cover');
@@ -462,26 +491,22 @@ function renderMobileAlbums() {
     if (!el) return;
     el.innerHTML = '';
 
-    const totalAll = monthList.reduce((s, m) => s + m.count, 0) || totalCount;
-    const latestCover = monthList.length && monthList[0].coverId
-        ? `/api/files/${monthList[0].coverId}/thumb`
-        : null;
+    const currentTotal = monthList.reduce((s, m) => s + m.count, 0) || totalCount;
+    const totalAll = currentGroupId === null ? currentTotal : (allAlbumTotal || currentTotal);
+    const fallbackFirst = (monthList.find((m) => m.coverId) || {}).coverId || null;
+    const allCoverId = allAlbumCoverId || fallbackFirst;
 
-    const addAlbumCard = (title, count, groupId, coverUrl) => {
+    const addAlbumCard = (title, count, groupId, primaryCover, fallbackCover) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'm-album-card' + (currentGroupId === groupId ? ' active' : '');
 
         const cover = document.createElement('div');
         cover.className = 'm-album-cover';
-        if (coverUrl) {
-            const img = document.createElement('img');
-            img.src = coverUrl;
-            img.alt = title;
-            img.loading = 'lazy';
-            img.onerror = () => {
+        if (primaryCover) {
+            const img = buildCoverImg(primaryCover, fallbackCover, title, () => {
                 cover.innerHTML = '<span class="m-album-ph">' + ICONS.folder + '</span>';
-            };
+            });
             cover.appendChild(img);
         } else {
             cover.innerHTML = '<span class="m-album-ph">' + ICONS.folder + '</span>';
@@ -508,10 +533,19 @@ function renderMobileAlbums() {
         el.appendChild(btn);
     };
 
-    addAlbumCard('全部照片', totalAll, null, latestCover);
+    addAlbumCard(
+        '全部照片',
+        totalAll,
+        null,
+        allCoverId ? `/api/files/${allCoverId}/thumb` : null,
+        allCoverId ? `/api/files/${allCoverId}/raw` : null
+    );
     groupsCache.forEach((g) => {
-        const refCover = g.hasRefImage ? `/api/groups/${g.id}/ref-image` : null;
-        addAlbumCard(g.name, g.fileCount || 0, g.id, refCover);
+        const primary = g.hasRefImage
+            ? `/api/groups/${g.id}/ref-image`
+            : (g.coverId ? `/api/files/${g.coverId}/thumb` : null);
+        const fallback = g.coverId ? `/api/files/${g.coverId}/raw` : null;
+        addAlbumCard(g.name, g.fileCount || 0, g.id, primary, fallback);
     });
 }
 

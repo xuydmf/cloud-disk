@@ -48,6 +48,7 @@ public class FileGroupServiceImpl implements FileGroupService {
                     .eq(FileInfo::getDeleted, 0)
                     .eq(FileInfo::getGroupId, g.getId())));
             vo.setHasRefImage(g.getRefImagePath() != null && !g.getRefImagePath().trim().isEmpty());
+            vo.setCoverId(fileInfoMapper.selectGroupCoverId(g.getId()));
             result.add(vo);
         }
         return result;

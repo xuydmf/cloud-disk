@@ -135,6 +135,15 @@ public interface FileInfoMapper extends BaseMapper<FileInfo> {
                                                @Param("groupId") Long groupId,
                                                @Param("unGrouped") boolean unGrouped);
 
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 23:04
+     * @description: 查询指定分组下最新一条媒体文件 ID 作为分组相册封面（优先图片/视频）。
+     */
+    @Select("SELECT COALESCE(MAX(CASE WHEN file_type IN ('IMAGE','VIDEO') THEN id ELSE NULL END), MAX(id))"
+            + " FROM file_info WHERE deleted = 0 AND group_id = #{groupId}")
+    Long selectGroupCoverId(@Param("groupId") Long groupId);
+
     // ==================== 状态流转 ====================
 
     /** 移入回收站：置 deleted=1 并记录删除时间 */

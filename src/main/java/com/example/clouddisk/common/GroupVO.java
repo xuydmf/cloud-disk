@@ -15,4 +15,7 @@ public class GroupVO implements Serializable {
 
     /** 是否已设置 AI 识别用的样貌参考图 */
     private boolean hasRefImage;
+
+    /** 分组封面文件 ID（取组内最新一张图片或视频） */
+    private Long coverId;
 }
