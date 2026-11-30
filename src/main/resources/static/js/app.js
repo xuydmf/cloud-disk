@@ -2338,6 +2338,294 @@ function enqueueUpload(fileList) {
     });
 }
 
+// ---------------- 传输管理（逐条进度 + 失败重试） ----------------
+const TRANSFER_MAX_ITEMS = 200;
+let transferSeq = 0;
+let transferTasks = [];
+let transferTab = 'all'; // 'all' | 'failed'
+let transferSpeedBytes = 0;
+let transferRenderTimer = 0;
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 提取可安全复用的重试源（iOS 懒导出仅保留轻量 assetId，不驻留图片字节）。
+ */
+function extractRetrySource(f) {
+    if (!f) return null;
+    if (f.nativeAsset) {
+        return {
+            nativeAsset: true,
+            assetId: f.assetId,
+            isVideo: !!f.isVideo,
+            name: f.name || (f.isVideo ? 'video.mov' : 'image.jpg'),
+            size: f.size || 0,
+            type: f.type || (f.isVideo ? 'video/quicktime' : 'image/jpeg'),
+            lastModified: f.lastModified || Date.now()
+        };
+    }
+    return f;
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 注册一条传输任务到传输管理列表，并裁剪过旧的已完成记录避免 DOM 膨胀。
+ */
+function registerTransferTask(f) {
+    const task = {
+        id: ++transferSeq,
+        name: (f && f.name) || '文件',
+        size: (f && f.size) || 0,
+        loaded: 0,
+        kind: kindOf({ name: (f && f.name) || '', type: (f && f.type) || '' }),
+        state: 'waiting',
+        error: '',
+        retrySource: extractRetrySource(f),
+        isLazyAsset: !!(f && f.nativeAsset),
+        tempPath: (f && f.tempPath) || null
+    };
+    transferTasks.unshift(task);
+    if (transferTasks.length > TRANSFER_MAX_ITEMS) {
+        for (let i = transferTasks.length - 1; i >= 0 && transferTasks.length > TRANSFER_MAX_ITEMS; i--) {
+            if (transferTasks[i].state === 'done' || transferTasks[i].state === 'skipped') {
+                transferTasks.splice(i, 1);
+            }
+        }
+    }
+    scheduleTransferRender();
+    return task;
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 获取当前所有可重试的失败传输任务。
+ */
+function getFailedTransferTasks() {
+    return transferTasks.filter((t) => t.state === 'failed' && !!t.retrySource);
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 节流刷新传输管理面板与顶部失败提示条。
+ */
+function scheduleTransferRender(force) {
+    if (force) {
+        clearTimeout(transferRenderTimer);
+        transferRenderTimer = 0;
+        renderTransferDrawer();
+        return;
+    }
+    if (transferRenderTimer) return;
+    transferRenderTimer = setTimeout(() => {
+        transferRenderTimer = 0;
+        renderTransferDrawer();
+    }, 160);
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 打开传输管理全屏面板，可指定初始定位到「全部」或「失败重试」标签。
+ */
+function openTransferDrawer(tab) {
+    const drawer = $('#transferDrawer');
+    if (!drawer) return;
+    if (tab === 'all' || tab === 'failed') transferTab = tab;
+    drawer.hidden = false;
+    renderTransferDrawer();
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 关闭传输管理面板。
+ */
+function closeTransferDrawer() {
+    const drawer = $('#transferDrawer');
+    if (drawer) drawer.hidden = true;
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 渲染传输管理面板的速度、标签计数、操作栏及逐条流光进度列表。
+ */
+function renderTransferDrawer() {
+    const drawer = $('#transferDrawer');
+    if (!drawer || drawer.hidden) return;
+
+    const failed = getFailedTransferTasks();
+    const active = transferTasks.filter((t) => t.state === 'waiting' || t.state === 'uploading');
+
+    const speedEl = $('#tfSpeed');
+    const statusEl = $('#tfStatus');
+    if (speedEl) {
+        speedEl.textContent = uploadBusy
+            ? (transferSpeedBytes > 0 ? formatSize(transferSpeedBytes) + '/s' : '0.0 KB/s')
+            : '0.0 KB/s';
+    }
+    if (statusEl) {
+        if (uploadBusy) {
+            statusEl.textContent = `上传中… 剩余 ${active.length} 项`;
+        } else if (failed.length > 0) {
+            statusEl.textContent = `有 ${failed.length} 项上传失败，点击右侧按钮可重新上传`;
+        } else if (transferTasks.length > 0) {
+            statusEl.textContent = '已全部上传完成';
+        } else {
+            statusEl.textContent = '暂无传输任务';
+        }
+    }
+
+    const badge = $('#tfFailBadge');
+    if (badge) {
+        badge.textContent = String(failed.length);
+        badge.hidden = failed.length === 0;
+    }
+
+    $$('#tfTabs .tf-tab').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === transferTab);
+    });
+
+    const remainEl = $('#tfRemain');
+    if (remainEl) {
+        remainEl.textContent = transferTab === 'failed'
+            ? `失败 ${failed.length}`
+            : (active.length > 0 ? `剩余 ${active.length}` : `共 ${transferTasks.length} 项`);
+    }
+
+    const retryAllBtn = $('#tfRetryAll');
+    if (retryAllBtn) retryAllBtn.hidden = failed.length === 0;
+
+    const listEl = $('#tfList');
+    if (!listEl) return;
+    const rows = transferTab === 'failed' ? failed : transferTasks;
+    listEl.innerHTML = '';
+
+    if (!rows.length) {
+        listEl.innerHTML = `<div class="tf-empty">${transferTab === 'failed' ? '没有上传失败的文件' : '暂无上传记录'}</div>`;
+        return;
+    }
+
+    const retrySvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>';
+    const okSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+    const waitSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/></svg>';
+
+    const frag = document.createDocumentFragment();
+    rows.forEach((t) => {
+        const row = document.createElement('div');
+        row.className = 'tf-item is-' + t.state;
+
+        const thumb = document.createElement('div');
+        thumb.className = 'tf-thumb' + (t.kind === 'image' ? ' is-image' : (t.kind === 'video' ? ' is-video' : ''));
+        thumb.innerHTML = t.kind === 'image' ? ICONS.image : (t.kind === 'video' ? ICONS.video : ICONS.file);
+
+        const info = document.createElement('div');
+        info.className = 'tf-info';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'tf-name';
+        nameEl.textContent = t.name;
+
+        const subEl = document.createElement('div');
+        subEl.className = 'tf-sub';
+        let pct = 0;
+        if (t.state === 'uploading') {
+            pct = t.size > 0 ? Math.min(99, Math.max(6, Math.round((t.loaded / t.size) * 100))) : 18;
+            subEl.textContent = t.size > 0
+                ? `${formatSize(t.loaded)}/${formatSize(t.size)} · 上传中…`
+                : '正在导出并上传…';
+        } else if (t.state === 'waiting') {
+            subEl.textContent = t.size > 0 ? `0B/${formatSize(t.size)} · 等待中…` : '等待中…';
+        } else if (t.state === 'done') {
+            pct = 100;
+            subEl.textContent = (t.size > 0 ? formatSize(t.size) + ' · ' : '') + '上传成功';
+        } else if (t.state === 'skipped') {
+            pct = 100;
+            subEl.textContent = (t.size > 0 ? formatSize(t.size) + ' · ' : '') + '秒传跳过';
+        } else if (t.state === 'failed') {
+            pct = 100;
+            subEl.textContent = t.error || '上传失败，点击右侧重试';
+        }
+        info.append(nameEl, subEl);
+
+        const act = document.createElement('button');
+        act.type = 'button';
+        if (t.state === 'failed' && t.retrySource) {
+            act.className = 'tf-action retry';
+            act.title = '重新上传';
+            act.setAttribute('aria-label', '重新上传 ' + t.name);
+            act.innerHTML = retrySvg;
+            act.onclick = () => retryTransferTask(t.id);
+        } else if (t.state === 'uploading') {
+            act.className = 'tf-action';
+            act.disabled = true;
+            act.innerHTML = '<span class="tf-spin"></span>';
+        } else if (t.state === 'done' || t.state === 'skipped') {
+            act.className = 'tf-action done';
+            act.disabled = true;
+            act.innerHTML = okSvg;
+        } else {
+            act.className = 'tf-action';
+            act.disabled = true;
+            act.innerHTML = waitSvg;
+        }
+
+        const line = document.createElement('div');
+        line.className = 'tf-line';
+        const lineFill = document.createElement('div');
+        lineFill.className = 'tf-line-fill';
+        lineFill.style.width = pct + '%';
+        line.appendChild(lineFill);
+
+        row.append(thumb, info, act, line);
+        frag.appendChild(row);
+    });
+    listEl.appendChild(frag);
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 单独重新上传一条失败的传输任务。
+ */
+function retryTransferTask(taskId) {
+    const idx = transferTasks.findIndex((t) => t.id === taskId && t.state === 'failed' && t.retrySource);
+    if (idx < 0) return;
+    const [task] = transferTasks.splice(idx, 1);
+    scheduleTransferRender(true);
+    enqueueUpload([task.retrySource]);
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 一键重新上传全部失败的传输任务。
+ */
+function retryAllFailedTransfers() {
+    const failed = getFailedTransferTasks();
+    if (!failed.length) {
+        toast('没有可重试的失败文件');
+        return;
+    }
+    const sources = failed.map((t) => t.retrySource);
+    const failedIds = new Set(failed.map((t) => t.id));
+    transferTasks = transferTasks.filter((t) => !failedIds.has(t.id));
+    scheduleTransferRender(true);
+    enqueueUpload(sources);
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 23:22
+ * @description: 清空已完成与已跳过的历史传输记录，保留进行中与失败待重试项。
+ */
+function clearFinishedTransfers() {
+    transferTasks = transferTasks.filter((t) => t.state === 'waiting' || t.state === 'uploading' || t.state === 'failed');
+    scheduleTransferRender(true);
+}
+
 async function doUpload(fileList) {
     if (!fileList || !fileList.length) return;
     const files = Array.from(fileList);
@@ -2364,7 +2652,10 @@ async function doUpload(fileList) {
         const SLICE = 2;
         for (let i = 0; i < files.length; i++) {
             const f = files[i];
-            const meta = { f, size: f.size, type: f.type || '', idx: ctx.nextIndex() };
+            const idx = ctx.nextIndex();
+            const task = registerTransferTask(f);
+            ctx.bindTask(idx, task);
+            const meta = { f, size: f.size, type: f.type || '', idx, task };
             if (/^image\//.test(meta.type)) hasImage = true;
             if (!meta.type && SHRINK_EXTS.test(f.name || '')) hasImage = true;
             ctx.addTotal(meta.size);
@@ -2495,17 +2786,35 @@ async function doUpload(fileList) {
             const item = await take();
             if (!item) return;
             const fallbackName = (item.f && item.f.name) || 'file';
+            const task = item.task;
             let job = null;
+            let failedNow = false;
+            if (task) {
+                task.state = 'uploading';
+                scheduleTransferRender();
+            }
             try {
                 // 压缩可能改变大小，所以先压再决定走直传还是分片：
                 // 一张 20MB 的图缩完只有 1MB，就该走直传，而不是切四个分片
                 job = await prepare(item);
+                if (task) {
+                    if (job.name) task.name = job.name;
+                    if (job.size) task.size = job.size;
+                    if (item.tempPath) task.tempPath = item.tempPath;
+                    scheduleTransferRender();
+                }
 
                 // 秒传：库里已经有了就直接跳过，一个字节都不发
                 const hit = await precheckExisting(job);
                 if (hit) {
                     st.skipped += 1;
                     ctx.fail(item.idx, job, null, '秒传');
+                    if (task) {
+                        task.state = 'skipped';
+                        task.loaded = task.size;
+                        task.retrySource = null;
+                        scheduleTransferRender();
+                    }
                     st.label = '';
                     ctx.paint(true);
                     continue;
@@ -2521,6 +2830,12 @@ async function doUpload(fileList) {
                     await runBig(() => uploadOneChunked(job, item.idx, ctx));
                 }
                 st.done += 1;
+                if (task) {
+                    task.state = 'done';
+                    task.loaded = task.size;
+                    task.retrySource = null;
+                    scheduleTransferRender();
+                }
             } catch (e) {
                 // 进度按「实际发出去的字节」算：跳过重复的那张也压过了，
                 // 用压缩后的 size，进度条才不会出现「已传 > 总量」的怪数字
@@ -2528,14 +2843,27 @@ async function doUpload(fileList) {
                 if (e && e.duplicate) {
                     st.skipped += 1;
                     ctx.fail(item.idx, info, null, e.message);
+                    if (task) {
+                        task.state = 'skipped';
+                        task.loaded = task.size;
+                        task.retrySource = null;
+                    }
                 } else {
+                    failedNow = true;
                     ctx.fail(item.idx, info, e);
+                    if (task) {
+                        task.state = 'failed';
+                        task.error = (e && e.message) || '上传失败';
+                    }
                 }
+                scheduleTransferRender();
             } finally {
                 // 传完一张立刻删除原生临时文件并解除 Blob/File 强引用，
-                // 让 WKWebView 和磁盘占用保持常量级（支持 150~1000+ 张批量上传）
+                // 让 WKWebView 和磁盘占用保持常量级（支持 150~1000+ 张批量上传）。
+                // 若是旧版非懒导出且本次失败，暂不删临时文件以便点击重试。
+                const canCleanup = !failedNow || (task && task.isLazyAsset);
                 const tempPath = item.tempPath || (item.f && item.f.tempPath);
-                if (tempPath && window.NativeShell && typeof window.NativeShell.cleanupFile === 'function') {
+                if (canCleanup && tempPath && window.NativeShell && typeof window.NativeShell.cleanupFile === 'function') {
                     window.NativeShell.cleanupFile(tempPath);
                 }
                 item.f = null;
@@ -2559,7 +2887,14 @@ async function doUpload(fileList) {
         // 让 100% 停一下再收起，否则进度条一闪而过，用户不知道到底传完了没有
         if (st.count) await sleep(420);
     } finally {
-        ctx.hide();
+        transferSpeedBytes = 0;
+        const remainFailed = getFailedTransferTasks().length;
+        if (remainFailed > 0) {
+            ctx.showFailureBar(remainFailed);
+        } else {
+            ctx.hide();
+        }
+        scheduleTransferRender(true);
     }
 
     const bits = [];
@@ -2592,17 +2927,32 @@ async function doUpload(fileList) {
     }
 }
 
-/** 上传进度面板：张数 + 字节总量 + 实时速度 + 剩余时间 */
+/** 上传进度面板：张数 + 字节总量 + 实时速度 + 剩余时间 + 传输管理联动 */
 function createUploadProgress(totalCount) {
     const prog = $('#uploadProgress');
     const fill = $('#barFill');
     const text = $('#progressText');
     const note = $('#progressSpeed');
+    const retryBtn = $('#uploadRetryBtn');
+    const dismissBtn = $('#uploadDismissBtn');
 
     let totalBytes = 0;
     let seq = 0;
     let sentBytes = 0;              // 真正发出去并被服务端收下的字节（跳过的不算，秒传更不算）
     const perFile = new Map();
+    const taskMap = new Map();
+
+    // 拦截 perFile.set，顺便把单文件已传字节实时同步到传输管理面板
+    const origSet = perFile.set.bind(perFile);
+    perFile.set = (idx, val) => {
+        const res = origSet(idx, val);
+        const task = taskMap.get(idx);
+        if (task) {
+            task.loaded = val || 0;
+            scheduleTransferRender();
+        }
+        return res;
+    };
 
     // count = 本次选中的总张数（一开始就知道），read = 已读到元信息的张数
     const st = { count: totalCount, done: 0, failed: 0, skipped: 0, read: 0, label: '' };
@@ -2611,8 +2961,11 @@ function createUploadProgress(totalCount) {
     const samples = [];
     let lastPaint = 0;
 
+    prog.classList.remove('has-error');
     prog.hidden = false;
-    fill.style.width = '1%';
+    if (retryBtn) retryBtn.hidden = true;
+    if (dismissBtn) dismissBtn.hidden = true;
+    fill.style.width = '4%';
     text.textContent = totalCount > 1 ? `正在读取 0/${totalCount} 个文件…` : '准备上传…';
     if (note) note.textContent = '';
 
@@ -2644,8 +2997,8 @@ function createUploadProgress(totalCount) {
         const processed = st.done + st.failed + st.skipped;
         const pct = totalBytes <= 0
             ? Math.floor((st.read / Math.max(1, st.count)) * 100)
-            : Math.min(100, Math.floor((processed / Math.max(1, st.count)) * 100));
-        fill.style.width = Math.max(1, pct) + '%';
+            : Math.min(100, Math.floor((cur / Math.max(1, totalBytes)) * 100));
+        fill.style.width = Math.max(4, pct) + '%';
 
         const bits = [`${processed}/${st.count} 个文件`];
         if (totalBytes > 0) {
@@ -2654,6 +3007,7 @@ function createUploadProgress(totalCount) {
             bits.push(`已读取 ${st.read}/${st.count}`);
         }
         const sp = speedNow(cur);
+        transferSpeedBytes = sp;
         if (sp > 0) {
             bits.push(formatSize(sp) + '/s');
             const rest = (totalBytes - cur) / sp;
@@ -2661,12 +3015,16 @@ function createUploadProgress(totalCount) {
         }
         text.textContent = bits.join(' · ');
         if (note) note.textContent = st.label || '';
+        scheduleTransferRender();
     };
 
     return {
         st,
         perFile,
         paint,
+        bindTask(idx, task) {
+            taskMap.set(idx, task);
+        },
         nextIndex: () => seq++,
         /** 本轮真正上传成功的字节数（进度面板里的「已传」还含被跳过的，别拿它当流量统计） */
         sentBytes: () => sentBytes,
@@ -2689,10 +3047,22 @@ function createUploadProgress(totalCount) {
         },
         firstFailure: () => failures[0],
         duplicateNames: () => duplicates.slice(0, 3).join('、'),
+        showFailureBar(count) {
+            prog.hidden = false;
+            prog.classList.add('has-error');
+            fill.style.width = '100%';
+            text.textContent = `有 ${count} 个文件上传失败，可点击重新上传`;
+            if (note) note.textContent = failures[0] || '';
+            if (retryBtn) retryBtn.hidden = false;
+            if (dismissBtn) dismissBtn.hidden = false;
+        },
         hide() {
+            prog.classList.remove('has-error');
             prog.hidden = true;
             fill.style.width = '0%';
             if (note) note.textContent = '';
+            if (retryBtn) retryBtn.hidden = true;
+            if (dismissBtn) dismissBtn.hidden = true;
         }
     };
 }
@@ -3658,6 +4028,33 @@ if (mobileMonthBack) mobileMonthBack.onclick = exitMonthView;
 const mobileUploadFab = $('#mobileUploadFab');
 if (mobileUploadFab) {
     mobileUploadFab.onclick = () => openPicker(nativeAlbum ? '#mediaInput' : '#fileInput');
+}
+
+// 传输管理面板与顶部进度条按钮绑定
+if ($('#uploadDetailBtn')) {
+    $('#uploadDetailBtn').onclick = () => {
+        const hasFail = getFailedTransferTasks().length > 0 && !uploadBusy;
+        openTransferDrawer(hasFail ? 'failed' : 'all');
+    };
+}
+if ($('#uploadRetryBtn')) $('#uploadRetryBtn').onclick = retryAllFailedTransfers;
+if ($('#uploadDismissBtn')) {
+    $('#uploadDismissBtn').onclick = () => {
+        const prog = $('#uploadProgress');
+        if (prog) { prog.hidden = true; prog.classList.remove('has-error'); }
+    };
+}
+if ($('#tfCloseBtn')) $('#tfCloseBtn').onclick = closeTransferDrawer;
+if ($('#tfRetryAll')) $('#tfRetryAll').onclick = retryAllFailedTransfers;
+if ($('#tfClearDone')) $('#tfClearDone').onclick = clearFinishedTransfers;
+const tfTabs = $('#tfTabs');
+if (tfTabs) {
+    tfTabs.addEventListener('click', (e) => {
+        const tab = e.target.closest('.tf-tab');
+        if (!tab) return;
+        transferTab = tab.dataset.tab || 'all';
+        renderTransferDrawer();
+    });
 }
 
 // 手机端无限滚动：IntersectionObserver 提前 320px 触发 + scroll 兜底 + 点击手动触发

@@ -827,58 +827,470 @@ kbd {
 
 .dropzone:hover .dz-cta { border-color: var(--accent-line); color: var(--accent); }
 
-/* ---- upload progress ---- */
+/* ---- upload progress（卡片化 + 蓝紫橙渐变流光进度条 + 传输管理/重试入口） ---- */
+
+@keyframes barShimmer {
+    0%   { background-position: 0% 50%; }
+    100% { background-position: 200% 50%; }
+}
 
 .upload-progress {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 7px;
+    gap: 8px;
     margin-bottom: 14px;
+    padding: 11px 13px 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: var(--sh-1);
+    transition: border-color .18s var(--ease), background .18s var(--ease);
+}
+
+.upload-progress.has-error {
+    border-color: rgba(229, 72, 77, .32);
+    background: #FFF9F9;
 }
 
 .upload-progress[hidden] { display: none; }
 
-.upload-progress .bar {
-    height: 3px;
-    border-radius: 999px;
-    background: var(--line);
-    overflow: hidden;
-}
-
-/* 进度文案与右侧文件名标签分列两端：手机上文案会换行，不能挤压进度条 */
-.upload-progress .up-meta {
+.upload-progress .up-top {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: 10px;
     min-width: 0;
 }
 
-.upload-progress #progressSpeed {
-    text-align: right;
+.upload-progress .up-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.upload-progress #progressText {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 45%;
-    opacity: .75;
+}
+
+.upload-progress.has-error #progressText {
+    color: var(--danger);
+}
+
+.upload-progress #progressSpeed {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.upload-progress .up-acts {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.up-link-btn {
+    height: 26px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 999px;
+    background: #F2F4F8;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .14s var(--ease), color .14s var(--ease);
+}
+
+.up-link-btn:hover { background: #E6E9F0; color: var(--text); }
+.up-link-btn.retry {
+    background: #4E60F0;
+    color: #FFFFFF;
+}
+.up-link-btn.retry:hover { background: #3F51E0; color: #FFFFFF; }
+.up-link-btn[hidden] { display: none; }
+
+.up-close-btn {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+}
+.up-close-btn svg { width: 13px; height: 13px; }
+.up-close-btn:hover { background: rgba(16, 18, 22, .06); color: var(--text); }
+.up-close-btn[hidden] { display: none; }
+
+.upload-progress .bar {
+    height: 4px;
+    border-radius: 999px;
+    background: #ECEEF3;
+    overflow: hidden;
 }
 
 .upload-progress .bar-fill {
     width: 0;
     height: 100%;
     border-radius: 999px;
-    background: var(--accent);
+    background: linear-gradient(90deg, #4E8BFF, #6C63FF, #F5A663, #4E8BFF);
+    background-size: 200% 100%;
+    animation: barShimmer 2s linear infinite;
+    transition: width .22s var(--ease);
+}
+
+.upload-progress.has-error .bar-fill {
+    background: var(--danger);
+    animation: none;
+}
+
+/* ============================================================
+   传输管理面板（参考手机端传输管理：速度大字 + 逐条流光进度 + 失败重试）
+   ============================================================ */
+
+.transfer-drawer {
+    position: fixed;
+    inset: 0;
+    z-index: 150;
+    display: flex;
+    flex-direction: column;
+    background: #FFFFFF;
+    color: #14161A;
+    animation: tfSlideIn .24s var(--ease);
+}
+
+.transfer-drawer[hidden] { display: none; }
+
+@keyframes tfSlideIn {
+    from { opacity: 0; transform: translateY(18px); }
+    to   { opacity: 1; transform: none; }
+}
+
+@media (min-width: 681px) {
+    .transfer-drawer {
+        left: auto;
+        width: 440px;
+        border-left: 1px solid var(--line);
+        box-shadow: -12px 0 36px rgba(16, 18, 22, .12);
+    }
+}
+
+.tf-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: calc(52px + var(--safe-top));
+    padding: var(--safe-top) 14px 0;
+    background: #FFFFFF;
+}
+
+.tf-back {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #14161A;
+    cursor: pointer;
+}
+.tf-back svg { width: 22px; height: 22px; }
+.tf-back:active { background: #F2F4F7; }
+
+.tf-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    color: #14161A;
+    letter-spacing: -.01em;
+}
+
+.tf-head-sp { width: 36px; }
+
+.tf-hero {
+    flex: none;
+    padding: 8px 18px 14px;
+}
+
+.tf-speed {
+    font-family: var(--mono);
+    font-size: 26px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.02em;
+    color: #14161A;
+    line-height: 1.2;
+}
+
+.tf-status {
+    margin-top: 4px;
+    font-size: 13px;
+    color: #6B7280;
+}
+
+.tf-tabs {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    padding: 0 18px 10px;
+    border-bottom: 1px solid #F1F2F6;
+}
+
+.tf-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 0 8px;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    color: #8E95A2;
+    cursor: pointer;
+}
+
+.tf-tab.active {
+    color: #14161A;
+    font-weight: 600;
+}
+
+.tf-tab.active::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    width: 18px;
+    height: 2.5px;
+    border-radius: 999px;
+    background: #14161A;
+}
+
+.tf-tab-badge {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--danger);
+    color: #FFFFFF;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    display: inline-grid;
+    place-items: center;
+}
+
+.tf-tab-badge[hidden] { display: none; }
+
+.tf-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px 8px;
+}
+
+.tf-remain {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: #374151;
+    font-variant-numeric: tabular-nums;
+}
+
+.tf-bar-acts {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.tf-act-btn {
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: #868D98;
+    cursor: pointer;
+}
+
+.tf-act-btn.primary {
+    color: #4E60F0;
+    font-weight: 600;
+}
+
+.tf-act-btn[hidden] { display: none; }
+
+.tf-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: calc(24px + var(--safe-bottom));
+}
+
+.tf-empty {
+    padding: 64px 20px;
+    text-align: center;
+    font-size: 13.5px;
+    color: #9CA3AF;
+}
+
+.tf-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 18px 16px;
+    border-bottom: 1px solid #F3F4F6;
+}
+
+.tf-thumb {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #F2F4F8;
+    display: grid;
+    place-items: center;
+    color: #6B7280;
+}
+
+.tf-thumb.is-image { background: #EEF2FF; color: #5B5BD6; }
+.tf-thumb.is-video { background: #FFF4ED; color: #EA580C; }
+.tf-thumb svg { width: 20px; height: 20px; }
+
+.tf-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.tf-name {
+    font-size: 15px;
+    font-weight: 500;
+    color: #14161A;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tf-sub {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: #9CA3AF;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tf-item.is-failed .tf-sub {
+    font-family: inherit;
+    color: var(--danger);
+}
+
+.tf-item.is-done .tf-sub,
+.tf-item.is-skipped .tf-sub {
+    color: #16A34A;
+}
+
+.tf-action {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: #F3F4F6;
+    color: #4B5563;
+    display: grid;
+    place-items: center;
+    cursor: default;
+}
+
+.tf-action svg { width: 15px; height: 15px; }
+
+.tf-action.retry {
+    background: rgba(78, 96, 240, .12);
+    color: #4E60F0;
+    cursor: pointer;
+    transition: transform .12s var(--ease), background .14s var(--ease);
+}
+
+.tf-action.retry:active { transform: scale(.92); background: rgba(78, 96, 240, .2); }
+
+.tf-action.done {
+    background: rgba(22, 163, 74, .10);
+    color: #16A34A;
+}
+
+.tf-spin {
+    width: 15px;
+    height: 15px;
+    border: 2px solid #D8DCE6;
+    border-top-color: #4E60F0;
+    border-radius: 50%;
+    animation: pullSpin .75s linear infinite;
+}
+
+/* 行底 3px 蓝→紫→暖橙渐变流光进度条（参考图核心特征） */
+.tf-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: transparent;
+    overflow: hidden;
+}
+
+.tf-line-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 0 3px 3px 0;
+    background: linear-gradient(90deg, #4E8BFF, #6C63FF, #F5A663, #4E8BFF);
+    background-size: 200% 100%;
+    animation: barShimmer 1.8s linear infinite;
     transition: width .2s var(--ease);
 }
 
-.upload-progress span {
-    font-family: var(--mono);
-    font-size: 10px;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: .03em;
-    color: var(--text-2);
-    line-height: 1.4;
+.tf-item.is-done .tf-line-fill,
+.tf-item.is-skipped .tf-line-fill {
+    width: 100% !important;
+    background: transparent;
+    animation: none;
+}
+
+.tf-item.is-failed .tf-line-fill {
+    width: 100% !important;
+    background: rgba(229, 72, 77, .35);
+    animation: none;
 }
 
 /* ============================================================
