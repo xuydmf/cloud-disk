@@ -1,2 +1,4 @@
 # 构建脚本必须在 macOS / Linux 上用 LF，否则报 bad interpreter: /usr/bin/env bash^M
 *.sh text eol=lf
+# Windows 批处理脚本必须用 CRLF，否则 cmd.exe 配合 chcp 65001 会字节错位闪退
+*.bat text eol=crlf
