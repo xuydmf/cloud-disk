@@ -384,9 +384,10 @@ public class FileServiceImpl implements FileService {
         }
         String day = normalizeDate(date);
         if (day != null) {
-            // 与日期条共用同一套「有拍摄时间用拍摄时间，没有就用上传时间」的口径，
-            // 否则点某一天看到的内容会和那天的计数对不上
-            qw.apply("DATE_FORMAT(IFNULL(captured_time, create_time), '%Y-%m-%d') = {0}", day);
+            // 与日期条/月份相册共用同一套「有拍摄时间用拍摄时间，没有就用上传时间」的口径；
+            // 支持 yyyy-MM（按月）与 yyyy-MM-dd（按天）两种粒度
+            String fmt = day.length() == 7 ? "%Y-%m" : "%Y-%m-%d";
+            qw.apply("DATE_FORMAT(IFNULL(captured_time, create_time), '" + fmt + "') = {0}", day);
         }
         return qw;
     }
@@ -413,13 +414,39 @@ public class FileServiceImpl implements FileService {
         return out;
     }
 
-    /** 只接受 yyyy-MM-dd，其余一律当作「不按日期过滤」，避免拼接出怪 SQL */
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 19:16
+     * @description: 按月份聚合文件统计与封面文件 ID，返回按月份倒序的列表供手机端按月相册使用。
+     */
+    @Override
+    public List<java.util.Map<String, Object>> monthStats(String keyword, String type, Long groupId) {
+        boolean unGrouped = groupId != null && groupId == 0L;
+        String kw = (keyword == null || keyword.trim().isEmpty()) ? null : keyword.trim();
+        String tp = (type == null || type.trim().isEmpty()) ? null : type.trim().toUpperCase();
+        List<java.util.Map<String, Object>> rows =
+                fileInfoMapper.selectMonthStats(kw, tp, unGrouped ? null : groupId, unGrouped);
+        List<java.util.Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (java.util.Map<String, Object> r : rows) {
+            java.util.Map<String, Object> m = new HashMap<>(4);
+            Object ym = r.get("ym");
+            Object coverId = r.get("cover_id");
+            m.put("month", ym == null ? null : String.valueOf(ym));
+            m.put("count", r.get("cnt") == null ? 0L : ((Number) r.get("cnt")).longValue());
+            m.put("size", r.get("bytes") == null ? 0L : ((Number) r.get("bytes")).longValue());
+            m.put("coverId", coverId == null ? null : ((Number) coverId).longValue());
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** 只接受 yyyy-MM 或 yyyy-MM-dd，其余一律当作「不按日期过滤」，避免拼接出怪 SQL */
     private String normalizeDate(String date) {
         if (date == null || date.trim().isEmpty()) {
             return null;
         }
         String d = date.trim();
-        return d.matches("\\d{4}-\\d{2}-\\d{2}") ? d : null;
+        return (d.matches("\\d{4}-\\d{2}-\\d{2}") || d.matches("\\d{4}-\\d{2}")) ? d : null;
     }
 
     /**

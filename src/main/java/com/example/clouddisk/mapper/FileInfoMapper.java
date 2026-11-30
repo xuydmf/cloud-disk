@@ -113,6 +113,28 @@ public interface FileInfoMapper extends BaseMapper<FileInfo> {
                                               @Param("groupId") Long groupId,
                                               @Param("unGrouped") boolean unGrouped);
 
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 19:16
+     * @description: 按月份（YYYY-MM）聚合文件数量、总大小以及该月代表封面文件 ID，供手机端按月相册展示。
+     */
+    @Select("<script>"
+            + "SELECT DATE_FORMAT(IFNULL(captured_time, create_time), '%Y-%m') AS ym,"
+            + " COUNT(*) AS cnt, IFNULL(SUM(file_size), 0) AS bytes,"
+            + " COALESCE(MAX(CASE WHEN file_type IN ('IMAGE','VIDEO') THEN id ELSE NULL END), MAX(id)) AS cover_id"
+            + " FROM file_info WHERE deleted = 0"
+            + "<if test='keyword != null and keyword != \"\"'>"
+            + " AND file_name LIKE CONCAT('%', #{keyword}, '%')</if>"
+            + "<if test='type != null and type != \"\"'> AND file_type = #{type}</if>"
+            + "<if test='unGrouped'> AND group_id IS NULL</if>"
+            + "<if test='!unGrouped and groupId != null'> AND group_id = #{groupId}</if>"
+            + " GROUP BY ym ORDER BY ym DESC"
+            + "</script>")
+    List<Map<String, Object>> selectMonthStats(@Param("keyword") String keyword,
+                                               @Param("type") String type,
+                                               @Param("groupId") Long groupId,
+                                               @Param("unGrouped") boolean unGrouped);
+
     // ==================== 状态流转 ====================
 
     /** 移入回收站：置 deleted=1 并记录删除时间 */

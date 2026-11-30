@@ -122,6 +122,18 @@ public class FileController {
     }
 
     /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 19:16
+     * @description: 按月份聚合文件数量、体积与封面图 ID，返回按月份倒序的统计列表。
+     */
+    @GetMapping("/months")
+    public Result<List<Map<String, Object>>> months(@RequestParam(required = false) String keyword,
+                                                    @RequestParam(required = false) String type,
+                                                    @RequestParam(required = false) Long groupId) {
+        return Result.success(fileService.monthStats(keyword, type, groupId));
+    }
+
+    /**
      * 只取 id 列表，过滤条件与列表一致 —— 「全选这天」用。
      */
     @GetMapping("/ids")

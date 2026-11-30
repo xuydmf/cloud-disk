@@ -72,6 +72,13 @@ public interface FileService {
     List<java.util.Map<String, Object>> dateStats(String keyword, String type, Long groupId);
 
     /**
+     * @author xuyaodong&ant
+     * @date 2026/11/30 19:16
+     * @description: 按月份聚合文件统计及封面文件 ID，供手机端按月相册网格展示。
+     */
+    List<java.util.Map<String, Object>> monthStats(String keyword, String type, Long groupId);
+
+    /**
      * 只取 id 列表（过滤条件与分页列表完全一致）。
      *
      * 批量操作要的是「这一天的所有 id」，一次拿全比分页循环快得多。

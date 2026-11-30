@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <title>云盘 · 文件工作台</title>
-<link rel="stylesheet" href="css/style.css?v=20261130a">
+<link rel="stylesheet" href="css/style.css?v=20261130b">
 </head>
 <body data-view="grid">
 
@@ -169,6 +169,41 @@
                 </div>
             </div>
 
+            <!-- 手机端相册顶部：横向个人相册 / 分组卡片（仅窄屏展示） -->
+            <section class="m-albums-wrap" id="mobileAlbumsWrap">
+                <div class="m-sec-tabs">
+                    <span class="m-sec-tab active">云端相册</span>
+                </div>
+                <div class="m-albums" id="mobileAlbums"></div>
+            </section>
+
+            <!-- 手机端过滤胶囊 + 按月/平铺切换栏（仅窄屏展示） -->
+            <div class="m-filter-bar" id="mobileFilterBar">
+                <div class="m-pills" id="mobileTypePills">
+                    <button class="m-pill active" type="button" data-type="">全部</button>
+                    <button class="m-pill" type="button" data-type="IMAGE">图片</button>
+                    <button class="m-pill" type="button" data-type="VIDEO">视频</button>
+                    <button class="m-pill" type="button" data-type="OTHER">其他</button>
+                </div>
+                <button class="m-mode-btn" id="mobileModeBtn" type="button" title="切换按月/平铺视图">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+                    <span id="mobileModeLabel">按月</span>
+                </button>
+            </div>
+
+            <!-- 手机端进入某个月份后的返回标题条 -->
+            <div class="m-month-bar" id="mobileMonthBar" hidden>
+                <button class="m-month-back" id="mobileMonthBack" type="button" aria-label="返回月份总览">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                    <span>全部月份</span>
+                </button>
+                <strong class="m-month-cur" id="mobileMonthTitle"></strong>
+                <span class="m-month-cnt" id="mobileMonthCount"></span>
+            </div>
+
+            <!-- 手机端按「年 + 月」3 列封面网格 -->
+            <div class="m-months" id="monthGrid" hidden></div>
+
             <!-- 日期条：按拍摄日期把已上传的照片分组，一眼看出「哪天传了多少」。
                  手机上是横向滚动的一排小胶囊，点一下只看那天。 -->
             <div class="daybar" id="dayBar" hidden></div>
@@ -311,6 +346,11 @@
 
 <div class="toast" id="toast" hidden></div>
 
+<!-- 手机端右下角悬浮上传按钮（参考时光相册风格，仅窄屏显示） -->
+<button class="m-fab" id="mobileUploadFab" type="button" aria-label="上传照片或文件" title="上传">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+</button>
+
 <!-- ============ 从相册导入：照片 / 视频 ============ -->
 <div class="modal" id="mediaSheet" hidden>
     <div class="modal-mask" data-close="mediaSheet"></div>
@@ -349,6 +389,6 @@
 <script src="js/dialog.js"></script>
 <script src="js/api-bridge.js?v=20261112b"></script>
 <script src="js/native.js?v=20261130a"></script>
-<script src="js/app.js?v=20261130a"></script>
+<script src="js/app.js?v=20261130b"></script>
 </body>
 </html>

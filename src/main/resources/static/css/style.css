@@ -4036,3 +4036,419 @@ body.pick .main { padding-bottom: 96px; }
 @keyframes pullSpin {
     to { transform: rotate(360deg); }
 }
+
+/* ============================================================
+   手机端时光相册视图（参考图：云端相册横滑 + 按年月 3 列封面 + 悬浮 + 按钮）
+   PC 端默认隐藏，仅 <= 680px 生效，不影响桌面工作台体验
+   ============================================================ */
+
+.m-albums-wrap,
+.m-filter-bar,
+.m-month-bar,
+.m-months,
+.m-fab {
+    display: none;
+}
+
+@media (max-width: 680px) {
+    body[data-view="grid"],
+    body[data-view="grid"] .workspace {
+        background: #FFFFFF;
+    }
+
+    body[data-view="grid"] .topbar {
+        background: rgba(255, 255, 255, .94);
+        border-bottom-color: rgba(16, 18, 22, .05);
+    }
+
+    @supports (-webkit-touch-callout: none) {
+        body[data-view="grid"] .topbar {
+            background: #FFFFFF;
+        }
+    }
+
+    /* 手机端首屏更清爽：隐藏桌面级页面大标题与鼠标拖拽上传条（由右下角悬浮 + 按钮承接） */
+    body[data-view="grid"] .page-head,
+    body[data-view="grid"] .dropzone {
+        display: none;
+    }
+
+    body[data-view="grid"] .main {
+        padding: 10px 14px calc(88px + var(--safe-bottom));
+    }
+
+    /* ---- 1. 云端相册横滑卡片 ---- */
+    .m-albums-wrap {
+        display: block;
+        margin-bottom: 14px;
+    }
+
+    .m-sec-tabs {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        margin-bottom: 12px;
+    }
+
+    .m-sec-tab {
+        position: relative;
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--text-3);
+        padding-bottom: 6px;
+    }
+
+    .m-sec-tab.active {
+        color: #14161A;
+    }
+
+    .m-sec-tab.active::after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        bottom: 0;
+        transform: translateX(-50%);
+        width: 18px;
+        height: 2.5px;
+        border-radius: 999px;
+        background: #14161A;
+    }
+
+    .m-albums {
+        display: flex;
+        gap: 10px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 6px 2px 4px;
+        margin: 0 -2px;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .m-albums::-webkit-scrollbar { display: none; }
+
+    .m-album-card {
+        flex: none;
+        width: 106px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        padding: 0;
+        border: none;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+    }
+
+    .m-album-cover {
+        position: relative;
+        width: 106px;
+        height: 106px;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #F3F4F6;
+        display: grid;
+        place-items: center;
+        box-shadow: 0 -3px 0 -1px rgba(16, 18, 22, .05), 0 -6px 0 -3px rgba(16, 18, 22, .03);
+        transition: transform .15s var(--ease), box-shadow .15s var(--ease);
+    }
+
+    .m-album-card:active .m-album-cover {
+        transform: scale(.96);
+    }
+
+    .m-album-card.active .m-album-cover {
+        box-shadow: 0 0 0 2px var(--accent), 0 4px 12px -4px rgba(91, 91, 214, .35);
+    }
+
+    .m-album-cover img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .m-album-ph {
+        color: #B9BEC8;
+        display: grid;
+        place-items: center;
+    }
+
+    .m-album-ph svg {
+        width: 30px;
+        height: 30px;
+    }
+
+    .m-album-name {
+        width: 100%;
+        margin-top: 7px;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: #14161A;
+        line-height: 1.3;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .m-album-card.active .m-album-name {
+        color: var(--accent);
+    }
+
+    .m-album-cnt {
+        margin-top: 2px;
+        font-size: 11.5px;
+        color: #868D98;
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* ---- 2. 过滤胶囊 + 按月/标准切换 ---- */
+    .m-filter-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 14px;
+    }
+
+    .m-pills {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .m-pills::-webkit-scrollbar { display: none; }
+
+    .m-pill {
+        flex: none;
+        height: 32px;
+        padding: 0 13px;
+        border: none;
+        border-radius: 9px;
+        background: #F4F5F7;
+        color: #5B616B;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background .15s var(--ease), color .15s var(--ease);
+    }
+
+    .m-pill.active {
+        background: #181A1F;
+        color: #FFFFFF;
+        font-weight: 600;
+    }
+
+    .m-mode-btn {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 32px;
+        padding: 0 12px;
+        border: none;
+        border-radius: 999px;
+        background: #F4F5F7;
+        color: #14161A;
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background .14s var(--ease);
+    }
+
+    .m-mode-btn:active { background: #E7E8EC; }
+    .m-mode-btn svg { width: 14px; height: 14px; }
+
+    /* ---- 3. 进入某个月份后的顶部返回栏 ---- */
+    .m-month-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 2px 0 12px;
+        padding: 8px 10px;
+        border-radius: 11px;
+        background: #F7F8FA;
+    }
+
+    .m-month-bar[hidden] { display: none; }
+
+    .m-month-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        height: 30px;
+        padding: 0 10px 0 6px;
+        border: none;
+        border-radius: 999px;
+        background: #FFFFFF;
+        color: #14161A;
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(16, 18, 22, .06);
+        cursor: pointer;
+    }
+
+    .m-month-back svg { width: 15px; height: 15px; }
+    .m-month-back:active { transform: scale(.97); }
+
+    .m-month-cur {
+        font-size: 15px;
+        font-weight: 700;
+        color: #14161A;
+        letter-spacing: -.01em;
+    }
+
+    .m-month-cnt {
+        margin-left: auto;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: #868D98;
+    }
+
+    /* ---- 4. 按「年 + 月」3 列封面网格 ---- */
+    .m-months {
+        display: block;
+    }
+
+    .m-months[hidden] { display: none; }
+
+    .m-year-sec + .m-year-sec {
+        margin-top: 22px;
+    }
+
+    .m-year-title {
+        margin: 0 0 10px;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -.02em;
+        color: #14161A;
+        line-height: 1.25;
+    }
+
+    .m-month-cards {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .m-month-card {
+        position: relative;
+        aspect-ratio: 1 / 1;
+        width: 100%;
+        padding: 0;
+        border: none;
+        border-radius: 12px;
+        overflow: hidden;
+        background: #ECEEF2;
+        cursor: pointer;
+        transition: transform .16s var(--ease);
+    }
+
+    .m-month-card:active {
+        transform: scale(.965);
+    }
+
+    .m-month-card.no-cover {
+        background: linear-gradient(145deg, #DDE1EC, #C8CEE0);
+    }
+
+    .m-month-card img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .m-month-ov {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        align-items: flex-start;
+        padding: 10px 9px;
+        background: linear-gradient(180deg, transparent 36%, rgba(0, 0, 0, .66) 100%);
+        text-align: left;
+    }
+
+    .m-month-name {
+        font-size: 15px;
+        font-weight: 600;
+        color: #FFFFFF;
+        line-height: 1.2;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, .28);
+    }
+
+    .m-month-num {
+        margin-top: 2px;
+        font-size: 11.5px;
+        font-weight: 500;
+        color: rgba(255, 255, 255, .86);
+        font-variant-numeric: tabular-nums;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .28);
+    }
+
+    /* 按月总览态时隐藏下方原始文件网格、日期条和分页 */
+    body.m-month-overview .grid,
+    body.m-month-overview .daybar,
+    body.m-month-overview .pagination,
+    body.m-month-overview .list-head {
+        display: none !important;
+    }
+
+    /* 进入某个月份或标准视图时，网格采用紧凑 3 列相册布局（类似系统相册） */
+    body[data-view="grid"]:not(.m-month-overview) .grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    body[data-view="grid"]:not(.m-month-overview) .card {
+        border: none;
+        border-radius: 10px;
+        box-shadow: none;
+        background: #F3F4F6;
+    }
+
+    body[data-view="grid"]:not(.m-month-overview) .card-thumb {
+        aspect-ratio: 1 / 1;
+        border-bottom: none;
+    }
+
+    body[data-view="grid"]:not(.m-month-overview) .card-body,
+    body[data-view="grid"]:not(.m-month-overview) .card-actions {
+        display: none;
+    }
+
+    /* ---- 5. 右下角悬浮蓝色 + 上传按钮 ---- */
+    .m-fab {
+        position: fixed;
+        right: 18px;
+        bottom: calc(22px + var(--safe-bottom));
+        z-index: 45;
+        display: grid;
+        place-items: center;
+        width: 56px;
+        height: 56px;
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: linear-gradient(145deg, #6B7BFF, #4E60F0);
+        color: #FFFFFF;
+        box-shadow: 0 10px 24px -4px rgba(78, 96, 240, .55), inset 0 1px 0 rgba(255, 255, 255, .28);
+        cursor: pointer;
+        transition: transform .16s var(--ease), box-shadow .16s var(--ease);
+    }
+
+    .m-fab svg { width: 26px; height: 26px; }
+    .m-fab:active { transform: scale(.93); }
+
+    body.selecting .m-fab,
+    body.pick .m-fab {
+        display: none;
+    }
+}

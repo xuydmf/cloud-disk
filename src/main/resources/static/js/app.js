@@ -4,8 +4,12 @@ const $$ = (sel) => document.querySelectorAll(sel);
 let currentType = '';
 let currentKeyword = '';
 let currentGroupId = null;   // null=全部, 0=未分组, >0=指定分组
-let currentDate = null;      // null=不限日期，否则 'YYYY-MM-DD'（拍摄日期，没有则用上传日期）
+let currentDate = null;      // null=不限日期，'YYYY-MM'=按月，'YYYY-MM-DD'=按天
 let dateList = [];           // 日期条数据：[{day, count, size}]，按日期倒序
+let monthList = [];          // 月份聚合数据：[{month, count, size, coverId}]，按月份倒序
+let mobileMonthMode = (() => {
+    try { return localStorage.getItem('cd_mobile_mode') !== 'flat'; } catch (e) { return true; }
+})();
 let groupsCache = [];
 let currentPage = 1;
 /** 可选每页条数。服务端上限 200（/api/files 会把它夹到 200），这里别给更大的值 */
@@ -223,7 +227,11 @@ async function loadFiles(opts) {
     renderPagination();
     updateTitle();
     renderStats();
-    if (!append) loadDateBar();   // 日期条和列表用同一套过滤条件，追加页时不必重拉
+    if (!append) {
+        loadDateBar();   // 日期条和列表用同一套过滤条件，追加页时不必重拉
+        loadMonthGrid(); // 手机端按月相册聚合
+    }
+    syncMobileLayout();
 }
 
 // ---------------- 日期（相册按天分组） ----------------
@@ -250,9 +258,10 @@ function parseDay(key) {
     return { y: y, m: mo, d: d, week: week };
 }
 
-/** 标题/胶囊用的短标签：今天 / 昨天 / 11-09 */
+/** 标题/胶囊用的短标签：今天 / 昨天 / 11-09 / 2026年十月 */
 function formatDayShort(key) {
     if (!key) return '';
+    if (/^\d{4}-\d{2}$/.test(key)) return formatMonthZh(key).full;
     const today = todayKey();
     if (key === today) return '今天';
     const dt = new Date();
@@ -295,8 +304,8 @@ async function loadDateBar() {
         count: Number(d.count || 0),
         size: Number(d.size || 0)
     }));
-    // 选中的那天可能已经空了（删光了 / 换了筛选条件），退回「全部」
-    if (currentDate && !dateList.some((d) => d.day === currentDate)) {
+    // 选中的那天可能已经空了（删光了 / 换了筛选条件），退回「全部」；按月模式(YYYY-MM)不在此处清空
+    if (currentDate && currentDate.length === 10 && !dateList.some((d) => d.day === currentDate)) {
         currentDate = null;
         currentPage = 1;
         loadFiles();
@@ -304,6 +313,268 @@ async function loadDateBar() {
     }
     renderDayBar();
     refreshDayHeads();
+}
+
+const ZH_MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 将 YYYY-MM 格式解析为中文年份、月份与完整标题（如 2026年 / 十月 / 2026年十月）。
+ */
+function formatMonthZh(ym) {
+    const m = /^(\d{4})-(\d{2})$/.exec(ym || '');
+    if (!m) return { year: '', monthLabel: ym || '', full: ym || '' };
+    const idx = Number(m[2]) - 1;
+    const label = ZH_MONTHS[idx] || (Number(m[2]) + '月');
+    return { year: m[1] + '年', monthLabel: label, full: m[1] + '年' + label };
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 判断当前视口是否处于手机端时光相册断点（<=680px）。
+ */
+function isMobileTimeline() {
+    return !!(window.matchMedia && window.matchMedia('(max-width: 680px)').matches);
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 判断手机端当前是否应显示「按年+月」3 列封面总览。
+ */
+function isMonthOverviewActive() {
+    return isMobileTimeline() && mobileMonthMode && !currentDate && !currentKeyword && !selectMode;
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 拉取按月份聚合的文件数量与代表封面图，用于渲染手机端按月相册网格与全部分组封面。
+ */
+async function loadMonthGrid() {
+    let url = '/api/files/months';
+    const qs = [];
+    if (currentType) qs.push('type=' + encodeURIComponent(currentType));
+    if (currentKeyword) qs.push('keyword=' + encodeURIComponent(currentKeyword));
+    if (currentGroupId !== null) qs.push('groupId=' + currentGroupId);
+    if (qs.length) url += '?' + qs.join('&');
+    const res = await api(url);
+    if (res.code !== 0) return;
+    monthList = (res.data || []).map((m) => ({
+        month: m.month,
+        count: Number(m.count || 0),
+        size: Number(m.size || 0),
+        coverId: m.coverId || null
+    }));
+    // 若当前选中的月份已被清空，自动退回月份总览
+    if (currentDate && currentDate.length === 7 && !monthList.some((m) => m.month === currentDate)) {
+        currentDate = null;
+        currentPage = 1;
+        loadFiles();
+        return;
+    }
+    renderMonthGrid();
+    renderMobileAlbums();
+    syncMobileLayout();
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 按年份分段渲染 3 列正方形圆角月份封面卡片（参考手机端时光相册样式）。
+ */
+function renderMonthGrid() {
+    const el = $('#monthGrid');
+    if (!el) return;
+    el.innerHTML = '';
+    if (!monthList.length) return;
+
+    const byYear = new Map();
+    monthList.forEach((item) => {
+        const info = formatMonthZh(item.month);
+        const y = info.year || '其他';
+        if (!byYear.has(y)) byYear.set(y, []);
+        byYear.get(y).push({ ...item, info });
+    });
+
+    byYear.forEach((items, yearLabel) => {
+        const sec = document.createElement('section');
+        sec.className = 'm-year-sec';
+
+        const h = document.createElement('h2');
+        h.className = 'm-year-title';
+        h.textContent = yearLabel;
+        sec.appendChild(h);
+
+        const grid = document.createElement('div');
+        grid.className = 'm-month-cards';
+
+        items.forEach((m) => {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'm-month-card';
+            card.setAttribute('aria-label', `${m.info.full}，共 ${m.count} 项`);
+
+            if (m.coverId) {
+                const img = document.createElement('img');
+                img.src = `/api/files/${m.coverId}/thumb`;
+                img.alt = m.info.full;
+                img.loading = 'lazy';
+                img.decoding = 'async';
+                img.onerror = () => {
+                    img.remove();
+                    card.classList.add('no-cover');
+                };
+                card.appendChild(img);
+            } else {
+                card.classList.add('no-cover');
+            }
+
+            const overlay = document.createElement('div');
+            overlay.className = 'm-month-ov';
+            overlay.innerHTML = `<span class="m-month-name">${m.info.monthLabel}</span><span class="m-month-num">${m.count} 张</span>`;
+            card.appendChild(overlay);
+
+            card.onclick = () => pickMonth(m.month);
+            grid.appendChild(card);
+        });
+
+        sec.appendChild(grid);
+        el.appendChild(sec);
+    });
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 渲染手机端顶部的横向「云端相册 / 分组」滚动卡片，支持一键按分组筛选。
+ */
+function renderMobileAlbums() {
+    const el = $('#mobileAlbums');
+    if (!el) return;
+    el.innerHTML = '';
+
+    const totalAll = monthList.reduce((s, m) => s + m.count, 0) || totalCount;
+    const latestCover = monthList.length && monthList[0].coverId
+        ? `/api/files/${monthList[0].coverId}/thumb`
+        : null;
+
+    const addAlbumCard = (title, count, groupId, coverUrl) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'm-album-card' + (currentGroupId === groupId ? ' active' : '');
+
+        const cover = document.createElement('div');
+        cover.className = 'm-album-cover';
+        if (coverUrl) {
+            const img = document.createElement('img');
+            img.src = coverUrl;
+            img.alt = title;
+            img.loading = 'lazy';
+            img.onerror = () => {
+                cover.innerHTML = '<span class="m-album-ph">' + ICONS.folder + '</span>';
+            };
+            cover.appendChild(img);
+        } else {
+            cover.innerHTML = '<span class="m-album-ph">' + ICONS.folder + '</span>';
+        }
+
+        const name = document.createElement('span');
+        name.className = 'm-album-name';
+        name.textContent = title;
+
+        const cnt = document.createElement('span');
+        cnt.className = 'm-album-cnt';
+        cnt.textContent = count != null ? `${count}张` : '';
+
+        btn.append(cover, name, cnt);
+        btn.onclick = () => {
+            if (currentGroupId === groupId && !currentDate) return;
+            currentGroupId = groupId;
+            currentDate = null;
+            currentPage = 1;
+            clearSelection();
+            renderGroups();
+            loadFiles();
+        };
+        el.appendChild(btn);
+    };
+
+    addAlbumCard('全部照片', totalAll, null, latestCover);
+    groupsCache.forEach((g) => {
+        const refCover = g.hasRefImage ? `/api/groups/${g.id}/ref-image` : null;
+        addAlbumCard(g.name, g.fileCount || 0, g.id, refCover);
+    });
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 点击某个月份卡片后钻取进入该月份的文件列表视图。
+ */
+function pickMonth(ym) {
+    currentDate = ym;
+    currentPage = 1;
+    clearSelection();
+    loadFiles();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 从单月详情视图返回手机端「按年+月」封面网格总览。
+ */
+function exitMonthView() {
+    currentDate = null;
+    currentPage = 1;
+    clearSelection();
+    loadFiles();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/**
+ * @author xuyaodong&ant
+ * @date 2026/11/30 19:18
+ * @description: 同步手机端按月总览、月份详情返回条、类型胶囊与视图切换按钮的显隐状态。
+ */
+function syncMobileLayout() {
+    const overview = isMonthOverviewActive();
+    document.body.classList.toggle('m-month-overview', overview);
+
+    const monthGrid = $('#monthGrid');
+    const emptyEl = $('#empty');
+    if (monthGrid) {
+        monthGrid.hidden = !overview || !monthList.length;
+    }
+    if (overview && emptyEl) {
+        emptyEl.hidden = monthList.length > 0;
+    }
+
+    const monthBar = $('#mobileMonthBar');
+    const inMonthDetail = isMobileTimeline() && currentDate && currentDate.length === 7;
+    if (monthBar) {
+        monthBar.hidden = !inMonthDetail;
+        if (inMonthDetail) {
+            const info = formatMonthZh(currentDate);
+            const titleEl = $('#mobileMonthTitle');
+            const cntEl = $('#mobileMonthCount');
+            if (titleEl) titleEl.textContent = info.full;
+            if (cntEl) cntEl.textContent = `${totalCount} 张`;
+        }
+    }
+
+    // 同步手机端类型胶囊激活态
+    $$('#mobileTypePills .m-pill').forEach((p) => {
+        p.classList.toggle('active', (p.dataset.type || '') === currentType);
+    });
+
+    const modeLabel = $('#mobileModeLabel');
+    if (modeLabel) {
+        modeLabel.textContent = mobileMonthMode ? '按月' : '标准';
+    }
 }
 
 /**
@@ -752,6 +1023,7 @@ function setSelectMode(on) {
         applySelectionToDom();
     }
     syncSelection();
+    syncMobileLayout();
 }
 
 function toggleSelectAll() {
@@ -2426,6 +2698,7 @@ function renderGroups() {
     add.innerHTML = ICONS.plus + '<span>新建分组</span>';
     add.onclick = createGroup;
     bar.appendChild(add);
+    renderMobileAlbums();
 }
 
 function groupChip(label, gid, deletable, count, hasRef) {
@@ -3059,6 +3332,49 @@ const railToggle = $('#railToggle');
 if (railToggle) railToggle.onclick = () => document.body.classList.toggle('rail-open');
 const railMask = $('#railMask');
 if (railMask) railMask.onclick = () => document.body.classList.remove('rail-open');
+
+// 手机端时光相册交互：类型胶囊、按月/标准视图切换、返回按月总览、右下角悬浮上传按钮
+const mobileTypePills = $('#mobileTypePills');
+if (mobileTypePills) {
+    mobileTypePills.addEventListener('click', (e) => {
+        const pill = e.target.closest('.m-pill');
+        if (!pill) return;
+        const nextType = pill.dataset.type || '';
+        if (nextType === currentType) return;
+        currentType = nextType;
+        currentDate = null;
+        currentPage = 1;
+        $$('#filters .chip').forEach((c) => c.classList.toggle('active', (c.dataset.type || '') === currentType));
+        clearSelection();
+        loadFiles();
+    });
+}
+
+const mobileModeBtn = $('#mobileModeBtn');
+if (mobileModeBtn) {
+    mobileModeBtn.onclick = () => {
+        mobileMonthMode = !mobileMonthMode;
+        try { localStorage.setItem('cd_mobile_mode', mobileMonthMode ? 'month' : 'flat'); } catch (e) { /* 忽略 */ }
+        if (mobileMonthMode) {
+            currentDate = null;
+            currentPage = 1;
+            clearSelection();
+            loadFiles();
+        } else {
+            syncMobileLayout();
+        }
+    };
+}
+
+const mobileMonthBack = $('#mobileMonthBack');
+if (mobileMonthBack) mobileMonthBack.onclick = exitMonthView;
+
+const mobileUploadFab = $('#mobileUploadFab');
+if (mobileUploadFab) {
+    mobileUploadFab.onclick = () => openPicker(nativeAlbum ? '#mediaInput' : '#fileInput');
+}
+
+window.addEventListener('resize', syncMobileLayout);
 
 // 退出登录
 const logoutBtn = $('#logoutBtn');
