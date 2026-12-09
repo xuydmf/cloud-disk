@@ -7,9 +7,26 @@ private enum AlbumTheme {
     static let accentSoft = UIColor(red: 91 / 255, green: 91 / 255, blue: 214 / 255, alpha: 0.12)
     static let canvas = UIColor(red: 247 / 255, green: 247 / 255, blue: 249 / 255, alpha: 1)
     static let textPrimary = UIColor(red: 20 / 255, green: 22 / 255, blue: 26 / 255, alpha: 1)
-    static let textSecondary = UIColor(red: 91 / 255, green: 97 / 255, blue: 107 / 255, alpha: 1)
-    static let disabledFill = UIColor(red: 231 / 255, green: 232 / 255, blue: 236 / 255, alpha: 1)
-    static let disabledText = UIColor(red: 134 / 255, green: 141 / 255, blue: 152 / 255, alpha: 1)
+    static let textSecondary = UIColor(red: 82 / 255, green: 88 / 255, blue: 100 / 255, alpha: 1)
+    static let disabledFill = UIColor(red: 230 / 255, green: 232 / 255, blue: 238 / 255, alpha: 1)
+    static let disabledText = UIColor(red: 104 / 255, green: 112 / 255, blue: 125 / 255, alpha: 1)
+    static let cellBorder = UIColor(red: 16 / 255, green: 18 / 255, blue: 22 / 255, alpha: 0.06)
+}
+
+/// 扩展触控热区的按钮，保证小图标按钮在视觉紧凑的同时满足 iOS 44pt 最小点击区域规范。
+private final class HitAreaButton: UIButton {
+    private let minTouchSize: CGFloat = 44
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/12/09 11:38
+     * @description: 扩展按钮可点击区域至至少 44x44pt，提升移动端触控命中率。
+     */
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let dx = max(0, (minTouchSize - bounds.width) / 2)
+        let dy = max(0, (minTouchSize - bounds.height) / 2)
+        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+    }
 }
 
 /// 自定义相册：按日期分组、三列缩略图、多选、LIVE/视频角标。
@@ -36,7 +53,7 @@ final class PhotoAlbumViewController: UIViewController {
     private let collectionView: UICollectionView
     private let header = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     private let titleLabel = UILabel()
-    private let closeButton = UIButton(type: .system)
+    private let closeButton = HitAreaButton(type: .system)
     private let bottomBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     private let countLabel = UILabel()
     private let doneButton = UIButton(type: .system)
@@ -44,7 +61,7 @@ final class PhotoAlbumViewController: UIViewController {
     private let emptyStack = UIStackView()
 
     private let headerBarHeight: CGFloat = 54
-    private let bottomBarHeight: CGFloat = 60
+    private let bottomBarHeight: CGFloat = 64
 
     init(limit: Int) {
         self.limit = max(1, limit)
@@ -85,16 +102,32 @@ final class PhotoAlbumViewController: UIViewController {
 
         updateCollectionInsets()
 
-        let spacing: CGFloat = 3
-        let itemWidth = floor((width - spacing * 4) / 3)
+        let spacing: CGFloat = 4
+        let columns = CGFloat(gridColumnCount(for: width))
+        let itemWidth = floor((width - spacing * (columns + 1)) / columns)
         if abs(layout.itemSize.width - itemWidth) > 0.5 {
+            layout.minimumLineSpacing = spacing
+            layout.minimumInteritemSpacing = spacing
+            layout.sectionInset = UIEdgeInsets(top: spacing, left: spacing, bottom: 12, right: spacing)
             layout.itemSize = CGSize(width: itemWidth, height: itemWidth)
-            layout.headerReferenceSize = CGSize(width: width, height: 42)
+            layout.headerReferenceSize = CGSize(width: width, height: 44)
             layout.invalidateLayout()
             thumbnailSize = CGSize(width: itemWidth * UIScreen.main.scale,
                                    height: itemWidth * UIScreen.main.scale)
             collectionView.reloadData()
         }
+    }
+
+    /**
+     * @author xuyaodong&ant
+     * @date 2026/12/09 11:38
+     * @description: 根据当前容器宽度自适应相册网格列数，兼容竖屏手机、横屏及 iPad 视口。
+     */
+    private func gridColumnCount(for width: CGFloat) -> Int {
+        if width >= 900 { return 6 }
+        if width >= 680 { return 5 }
+        if width >= 500 { return 4 }
+        return 3
     }
 
     // MARK: - UI
@@ -183,8 +216,8 @@ final class PhotoAlbumViewController: UIViewController {
         doneButton.setTitleColor(.white, for: .normal)
         doneButton.setTitleColor(AlbumTheme.disabledText, for: .disabled)
         doneButton.backgroundColor = AlbumTheme.disabledFill
-        doneButton.layer.cornerRadius = 19
-        doneButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
+        doneButton.layer.cornerRadius = 21
+        doneButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 22, bottom: 0, right: 22)
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
         doneButton.isEnabled = false
         doneButton.translatesAutoresizingMaskIntoConstraints = false
@@ -236,7 +269,7 @@ final class PhotoAlbumViewController: UIViewController {
 
             doneButton.trailingAnchor.constraint(equalTo: bottomBar.contentView.trailingAnchor, constant: -16),
             doneButton.centerYAnchor.constraint(equalTo: countLabel.centerYAnchor),
-            doneButton.heightAnchor.constraint(equalToConstant: 38),
+            doneButton.heightAnchor.constraint(equalToConstant: 42),
 
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -501,8 +534,12 @@ final class PhotoAlbumCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.clipsToBounds = true
-        contentView.layer.cornerRadius = 5
+        contentView.layer.cornerRadius = 6
+        contentView.layer.borderWidth = 0.5
+        contentView.layer.borderColor = AlbumTheme.cellBorder.cgColor
         contentView.backgroundColor = UIColor(red: 235 / 255, green: 236 / 255, blue: 240 / 255, alpha: 1)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
 
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
@@ -512,7 +549,7 @@ final class PhotoAlbumCell: UICollectionViewCell {
         selectedOverlay.backgroundColor = AlbumTheme.accent.withAlphaComponent(0.14)
         selectedOverlay.layer.borderColor = AlbumTheme.accent.cgColor
         selectedOverlay.layer.borderWidth = 2.5
-        selectedOverlay.layer.cornerRadius = 5
+        selectedOverlay.layer.cornerRadius = 6
         selectedOverlay.isHidden = true
         selectedOverlay.isUserInteractionEnabled = false
         selectedOverlay.translatesAutoresizingMaskIntoConstraints = false
@@ -598,6 +635,7 @@ final class PhotoAlbumCell: UICollectionViewCell {
         checkCircle.backgroundColor = selected ? AlbumTheme.accent : UIColor.black.withAlphaComponent(0.28)
         checkImage.isHidden = !selected
         checkCircle.layer.borderColor = (selected ? UIColor.white : UIColor.white.withAlphaComponent(0.92)).cgColor
+        accessibilityTraits = selected ? [.button, .selected] : .button
 
         guard animated else { return }
         UIView.animate(withDuration: 0.12, animations: {
@@ -655,7 +693,7 @@ final class PhotoAlbumHeader: UICollectionReusableView {
 
     private let label = UILabel()
     private let countLabel = UILabel()
-    private let selectAllButton = UIButton(type: .system)
+    private let selectAllButton = HitAreaButton(type: .system)
 
     var title: String = "" {
         didSet { label.text = title }
