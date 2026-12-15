@@ -30,6 +30,8 @@ let totalCount = 0;
 let lastPageCount = 0;
 let lastRecords = [];
 let loadingMore = false;
+let userScrolledForMore = false;
+let nextLoadUnlockY = 0;
 let listLoadSeq = 0;
 const selected = new Set();   // 当前勾选的文件 id
 let selectMode = false;        // 顶栏「多选」开关：开启后所有勾选框常显、批量条常驻
@@ -216,7 +218,11 @@ function renderStats() {
 async function loadFiles(opts) {
     const append = !!(opts && opts.append);
     const seq = append ? listLoadSeq : ++listLoadSeq;
-    if (!append) loadingMore = false;
+    if (!append) {
+        loadingMore = false;
+        userScrolledForMore = false;
+        nextLoadUnlockY = 0;
+    }
     let url = `/api/files?page=${currentPage}&size=${PAGE_SIZE}`;
     if (currentType) url += '&type=' + encodeURIComponent(currentType);
     if (currentKeyword) url += '&keyword=' + encodeURIComponent(currentKeyword);
@@ -345,6 +351,11 @@ function formatMonthZh(ym) {
  */
 function isMobileTimeline() {
     return !!(window.matchMedia && window.matchMedia('(max-width: 680px)').matches);
+}
+
+// PC 端图片菜单采用滚动到底自动追加；手机端沿用相册无限滚动。
+function usesInfiniteFileScroll() {
+    return isMobileTimeline() || currentType === 'IMAGE';
 }
 
 /**
@@ -616,9 +627,14 @@ function syncMobileLayout() {
         modeLabel.textContent = mobileMonthMode ? '按月' : '标准';
     }
 
+    const pagination = $('#pagination');
+    const dayBar = $('#dayBar');
+    const desktopImageFeed = !isMobileTimeline() && currentType === 'IMAGE';
+    if (pagination) pagination.hidden = desktopImageFeed;
+    if (dayBar) dayBar.hidden = desktopImageFeed;
     renderMobileLoadMore();
     // 若当前屏未填满且仍有下一页，自动补拉下一页
-    if (isMobileTimeline() && !overview) {
+    if (usesInfiniteFileScroll() && !overview) {
         requestAnimationFrame(maybeLoadMoreMobile);
     }
 }
@@ -631,7 +647,7 @@ function syncMobileLayout() {
 function renderMobileLoadMore() {
     const el = $('#loadMoreSentinel');
     if (!el) return;
-    if (!isMobileTimeline() || isMonthOverviewActive() || !totalCount) {
+    if (!usesInfiniteFileScroll() || isMonthOverviewActive() || !totalCount) {
         el.hidden = true;
         el.innerHTML = '';
         return;
@@ -655,7 +671,7 @@ function renderMobileLoadMore() {
  * @description: 手机端滑动到底部时自动请求下一页并追加到网格末尾，防止并发重复请求。
  */
 async function loadNextPageMobile() {
-    if (!isMobileTimeline() || isMonthOverviewActive()) return;
+    if (!usesInfiniteFileScroll() || isMonthOverviewActive()) return;
     if (loadingMore || currentPage >= totalPages || !totalCount) return;
     loadingMore = true;
     renderMobileLoadMore();
@@ -679,14 +695,19 @@ async function loadNextPageMobile() {
  * @description: 检测滚动位置或哨兵元素是否接近视口底部，满足条件时触发手机端自动翻页。
  */
 function maybeLoadMoreMobile() {
-    if (!isMobileTimeline() || isMonthOverviewActive()) return;
+    if (!usesInfiniteFileScroll() || isMonthOverviewActive()) return;
+    if (!userScrolledForMore) return;
+    // 加载一页后必须继续向下滚动，避免同一段滚动事件连续请求剩余分页。
+    if (window.scrollY < nextLoadUnlockY) return;
     if (loadingMore || currentPage >= totalPages || !totalCount) return;
+    const doc = document.documentElement;
+    const scrollable = doc.scrollHeight > window.innerHeight + 24;
+    const atBottom = window.scrollY + window.innerHeight >= doc.scrollHeight - 80;
+    if (!scrollable || !atBottom) return;
     const el = $('#loadMoreSentinel');
     if (!el || el.hidden) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.top <= window.innerHeight + 320) {
-        loadNextPageMobile();
-    }
+    nextLoadUnlockY = window.scrollY + Math.max(120, Math.round(window.innerHeight * 0.35));
+    loadNextPageMobile();
 }
 
 /**
@@ -4090,18 +4111,15 @@ if (tfTabs) {
     });
 }
 
-// 手机端无限滚动：IntersectionObserver 提前 320px 触发 + scroll 兜底 + 点击手动触发
+// 图片页和手机相册仅在用户主动滚动后检查底部，避免哨兵初始可见时自动连拉所有分页。
 const loadMoreEl = $('#loadMoreSentinel');
 if (loadMoreEl) {
     loadMoreEl.onclick = () => loadNextPageMobile();
-    if ('IntersectionObserver' in window) {
-        const io = new IntersectionObserver((entries) => {
-            if (entries.some((e) => e.isIntersecting)) loadNextPageMobile();
-        }, { rootMargin: '0px 0px 320px 0px' });
-        io.observe(loadMoreEl);
-    }
 }
-window.addEventListener('scroll', maybeLoadMoreMobile, { passive: true });
+window.addEventListener('scroll', () => {
+    userScrolledForMore = true;
+    maybeLoadMoreMobile();
+}, { passive: true });
 window.addEventListener('resize', syncMobileLayout);
 
 // 退出登录

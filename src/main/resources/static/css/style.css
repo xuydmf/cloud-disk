@@ -1914,6 +1914,7 @@ body[data-view="list"] .list-head {
 }
 
 .pagination:empty { display: none; }
+.pagination[hidden] { display: none !important; }
 
 /* 右侧控件组：翻页 + 每页条数。两者同属「操作/设置」，不能各自散落在容器里 */
 .page-tools {
