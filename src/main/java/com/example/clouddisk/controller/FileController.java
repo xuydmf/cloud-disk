@@ -456,17 +456,32 @@ public class FileController {
 
         String rangeHeader = request.getHeader("Range");
         if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
-            String range = rangeHeader.substring("bytes=".length());
-            String[] parts = range.split("-");
+            // 视频播放器可能发起 bytes=start-end、bytes=start- 或 bytes=-suffix 三种形式。
+            // 这里只支持单区间；多区间需要 multipart/byteranges，媒体播放不需要它。
+            String range = rangeHeader.substring("bytes=".length()).split(",", 2)[0].trim();
+            int dash = range.indexOf('-');
             try {
-                if (!parts[0].isEmpty()) {
-                    start = Long.parseLong(parts[0]);
+                if (dash < 0) {
+                    throw new NumberFormatException("缺少区间分隔符");
                 }
-                if (parts.length > 1 && !parts[1].isEmpty()) {
-                    end = Long.parseLong(parts[1]);
+                String startPart = range.substring(0, dash).trim();
+                String endPart = range.substring(dash + 1).trim();
+                if (startPart.isEmpty()) {
+                    long suffix = Long.parseLong(endPart);
+                    if (suffix <= 0) {
+                        throw new NumberFormatException("无效后缀长度");
+                    }
+                    start = Math.max(0, fileLength - suffix);
+                    end = fileLength - 1;
+                } else {
+                    start = Long.parseLong(startPart);
+                    end = endPart.isEmpty() ? fileLength - 1 : Long.parseLong(endPart);
                 }
             } catch (NumberFormatException e) {
                 log.warn("解析 Range 头失败: {}", rangeHeader);
+                response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+                response.setHeader("Content-Range", "bytes */" + fileLength);
+                return;
             }
             if (start > end || start >= fileLength) {
                 response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
