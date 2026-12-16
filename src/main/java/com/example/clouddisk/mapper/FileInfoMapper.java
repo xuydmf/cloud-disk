@@ -100,6 +100,13 @@ public interface FileInfoMapper extends BaseMapper<FileInfo> {
                                              @Param("fileType") String fileType,
                                              @Param("id") Long id);
 
+    /** 分页扫描历史记录，用于启动时补齐 Live Photo 配对。 */
+    @Select("SELECT * FROM file_info WHERE deleted = 0 AND paired_file_id IS NULL "
+            + "AND id > #{afterId} AND media_key IS NOT NULL "
+            + "AND file_type IN ('IMAGE','VIDEO') ORDER BY id ASC LIMIT #{limit}")
+    List<FileInfo> selectLivePairCandidates(@Param("afterId") long afterId,
+                                            @Param("limit") int limit);
+
     /** 建立一侧的配对关系；已被其他请求配对的记录不会被覆盖。 */
     @Update("UPDATE file_info SET paired_file_id = #{pairedId} "
             + "WHERE id = #{id} AND deleted = 0 AND paired_file_id IS NULL")
@@ -108,6 +115,19 @@ public interface FileInfoMapper extends BaseMapper<FileInfo> {
     /** 配对的第二侧写入失败时回滚第一侧，避免出现单向关系。 */
     @Update("UPDATE file_info SET paired_file_id = NULL WHERE id = #{id} AND paired_file_id = #{pairedId}")
     int unlinkPairedFile(@Param("id") Long id, @Param("pairedId") Long pairedId);
+
+    /** 删除/移入回收站前解除双方关系，避免另一侧指向已删除记录。 */
+    @Update("UPDATE file_info SET paired_file_id = NULL "
+            + "WHERE id = #{id} OR paired_file_id = #{id}")
+    int unlinkPairByFileId(@Param("id") Long id);
+
+    /** 批量解除配对关系，供批量删除和回收站清理使用。 */
+    @Update("<script>UPDATE file_info SET paired_file_id = NULL WHERE id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "OR paired_file_id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
+            + "</script>")
+    int unlinkPairsByIds(@Param("ids") List<Long> ids);
 
     /**
      * 按「拍摄日期」聚合：相册顶部那条日期条用它。

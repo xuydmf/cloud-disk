@@ -8,6 +8,7 @@ import com.example.clouddisk.entity.FileInfo;
 import com.example.clouddisk.mapper.FileGroupMapper;
 import com.example.clouddisk.mapper.FileInfoMapper;
 import com.example.clouddisk.service.RecycleService;
+import com.example.clouddisk.service.FileService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -55,10 +56,13 @@ public class RecycleServiceImpl implements RecycleService {
 
     private final FileInfoMapper fileInfoMapper;
     private final FileGroupMapper fileGroupMapper;
+    private final FileService fileService;
 
-    public RecycleServiceImpl(FileInfoMapper fileInfoMapper, FileGroupMapper fileGroupMapper) {
+    public RecycleServiceImpl(FileInfoMapper fileInfoMapper, FileGroupMapper fileGroupMapper,
+                              FileService fileService) {
         this.fileInfoMapper = fileInfoMapper;
         this.fileGroupMapper = fileGroupMapper;
+        this.fileService = fileService;
     }
 
     // ==================== 查询 ====================
@@ -175,6 +179,7 @@ public class RecycleServiceImpl implements RecycleService {
             }
         }
         int n = fileInfoMapper.restoreBatch(safe);
+        fileService.repairLivePhotoPairs(safe);
         log.info("回收站恢复 {} 个文件（其中 {} 个原分组已失效，已归入未分组）", n, orphan);
         return n;
     }
@@ -188,6 +193,7 @@ public class RecycleServiceImpl implements RecycleService {
         if (targets.isEmpty()) {
             throw new IllegalArgumentException("文件不在回收站，或已被清理");
         }
+        fileInfoMapper.unlinkPairsByIds(safe);
         // 先删磁盘，再删记录：反过来的话文件就成了没人认领的垃圾
         for (FileInfo f : targets) {
             deleteStorageFiles(f);
@@ -217,6 +223,7 @@ public class RecycleServiceImpl implements RecycleService {
                     log.warn("回收站清空：id={} 的磁盘文件处理失败，继续处理其余记录", f.getId(), e);
                 }
             }
+            fileInfoMapper.unlinkPairsByIds(batch.stream().map(FileInfo::getId).collect(Collectors.toList()));
             int n = fileInfoMapper.physicalDeleteBatch(
                     batch.stream().map(FileInfo::getId).collect(Collectors.toList()));
             deleted += n;
@@ -251,6 +258,7 @@ public class RecycleServiceImpl implements RecycleService {
                 }
             }
             List<Long> ids = batch.stream().map(FileInfo::getId).collect(Collectors.toList());
+            fileInfoMapper.unlinkPairsByIds(ids);
             int n = fileInfoMapper.physicalDeleteBatch(ids);
             if (n <= 0) {
                 // 库里一条都没动，下一轮还会捞出同一批 → 停手，避免空转
@@ -274,7 +282,9 @@ public class RecycleServiceImpl implements RecycleService {
         deleteQuietly(resolve(f.getFilePath()));
         deleteQuietly(resolve(f.getThumbPath()));
         if (f.getId() != null) {
+            deleteQuietly(new File(new File(storageRoot, ".preview"), f.getId() + ".jpg"));
             deleteQuietly(new File(new File(storageRoot, ".transcode"), f.getId() + ".mp4"));
+            deleteQuietly(new File(new File(storageRoot, ".live-preview"), f.getId() + ".mp4"));
         }
     }
 

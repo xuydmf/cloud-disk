@@ -557,13 +557,37 @@ public class FileServiceImpl implements FileService {
         // 校验存在（已删除的会抛异常）
         getById(id);
         // 逻辑删除 = 移入回收站：记下删除时间，过期后由定时任务彻底清理
+        fileInfoMapper.unlinkPairByFileId(id);
         fileInfoMapper.moveToRecycle(id, LocalDateTime.now());
     }
 
     @Override
     public int batchDelete(List<Long> ids) {
         List<Long> safeIds = normalizeIds(ids);
+        fileInfoMapper.unlinkPairsByIds(safeIds);
         return fileInfoMapper.moveToRecycleBatch(safeIds, LocalDateTime.now());
+    }
+
+    /**
+     * 回收站恢复后重新尝试配对。
+     * 两侧可以单独恢复，也可以一起恢复；第二侧恢复时会自动发现第一侧并完成双向写入。
+     */
+    @Override
+    public void repairLivePhotoPairs(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        for (Long id : ids) {
+            if (id == null || id <= 0) {
+                continue;
+            }
+            try {
+                FileInfo info = getById(id);
+                linkLivePhotoIfPossible(info, info.getFileName());
+            } catch (IllegalArgumentException ignored) {
+                // 不是已恢复的记录或记录已被清理，跳过即可
+            }
+        }
     }
 
     @Override

@@ -72,6 +72,15 @@ public class SchemaInitializer implements CommandLineRunner {
                 st.execute("ALTER TABLE file_info ADD KEY idx_media_key (media_key, file_type, deleted)");
                 log.info("已为 file_info 增加 idx_media_key 索引");
             }
+            // 为迁移前的旧记录补齐媒体键；没有扩展名的文件保留 NULL，避免误配。
+            int mediaKeys = st.executeUpdate(
+                    "UPDATE file_info SET media_key = LOWER(LEFT(file_name, "
+                            + "LENGTH(file_name) - LOCATE('.', REVERSE(file_name)))) "
+                            + "WHERE media_key IS NULL AND file_name IS NOT NULL "
+                            + "AND LOCATE('.', file_name) > 1");
+            if (mediaKeys > 0) {
+                log.info("已为 {} 条历史文件补齐 media_key", mediaKeys);
+            }
             // 历史已删除数据回填删除时间，否则它们永远算不出超期
             int backfilled = st.executeUpdate(
                     "UPDATE file_info SET deleted_time = IFNULL(update_time, NOW()) "

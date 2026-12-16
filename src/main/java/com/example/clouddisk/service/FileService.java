@@ -104,6 +104,9 @@ public interface FileService {
      */
     int batchDelete(List<Long> ids);
 
+    /** 恢复后按媒体键重新建立 Live Photo 配对。 */
+    void repairLivePhotoPairs(List<Long> ids);
+
     /**
      * 按 id 批量查询（过滤已删除，并按传入顺序返回）
      */

@@ -872,8 +872,10 @@ function renderCard(f) {
             thumb.appendChild(liveBadge);
 
             let hoverTimer = null;
+            let hovering = false;
             thumb.addEventListener('pointerenter', () => {
                 if (selectMode || selected.size > 0) return;
+                hovering = true;
                 clearTimeout(hoverTimer);
                 hoverTimer = setTimeout(() => {
                     if (!liveVideo.src) {
@@ -881,11 +883,12 @@ function renderCard(f) {
                         liveVideo.load();
                     }
                     liveVideo.play().then(() => {
-                        thumb.classList.add('live-photo-playing');
+                        if (hovering) thumb.classList.add('live-photo-playing');
                     }).catch(() => { /* 浏览器拒绝自动播放时保留静态缩略图 */ });
                 }, 180);
             });
             thumb.addEventListener('pointerleave', () => {
+                hovering = false;
                 clearTimeout(hoverTimer);
                 liveVideo.pause();
                 try { liveVideo.currentTime = 0; } catch (e) { /* 尚未加载元数据 */ }
