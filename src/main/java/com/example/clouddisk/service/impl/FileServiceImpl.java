@@ -673,13 +673,25 @@ public class FileServiceImpl implements FileService {
         if (!src.exists()) {
             return null;
         }
-        // 原图本身就不大：没必要多一次解码 + 重编码，直接给原图
+        // 原图本身就不大且浏览器可直接显示：没必要多一次解码 + 重编码。
+        // HEIC/HEIF 即使服务器的 ImageIO 能读尺寸，也不能假设桌面浏览器能直接解码，
+        // 因此必须优先走 JPEG 衍生图。
         int[] dim = readImageSize(src);
-        if (dim != null && Math.max(dim[0], dim[1]) <= PREVIEW_MAX_EDGE) {
+        if (dim != null && Math.max(dim[0], dim[1]) <= PREVIEW_MAX_EDGE
+                && isBrowserNativeImage(info.getFileName())) {
             return src;
         }
         File preview = buildPreview(info, src);
         return preview != null ? preview : src;
+    }
+
+    /** 浏览器稳定支持的原图格式；HEIC/HEIF 统一交给 JPEG 衍生图。 */
+    private boolean isBrowserNativeImage(String fileName) {
+        String ext = getExtension(fileName);
+        return ".jpg".equals(ext) || ".jpeg".equals(ext)
+                || ".png".equals(ext) || ".gif".equals(ext)
+                || ".webp".equals(ext) || ".bmp".equals(ext)
+                || ".svg".equals(ext);
     }
 
     /**
