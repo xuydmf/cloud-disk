@@ -134,6 +134,12 @@ public interface FileService {
     File resolvePreviewFile(Long id);
 
     /**
+     * 解析 Live Photo 悬停预览用的短视频衍生文件（MP4，最多 3 秒）。
+     * 没有配对文件、未配置 ffmpeg 或生成失败时返回 null。
+     */
+    File resolveLivePhotoPreview(Long id);
+
+    /**
      * 视频转码为 H.264 MP4（按需 + 缓存），不支持/失败时返回 null
      */
     File transcodeToMp4(Long id);

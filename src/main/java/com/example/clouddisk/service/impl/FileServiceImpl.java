@@ -122,6 +122,7 @@ public class FileServiceImpl implements FileService {
     public void init() {
         new File(storageRoot).mkdirs();
         new File(storageRoot, ".transcode").mkdirs();
+        new File(storageRoot, ".live-preview").mkdirs();
         // ImageIO 默认会把解码出来的原始像素缓存到临时文件里：一张 4000×3000 的照片
         // 就是 36MB 的磁盘写入，50 张并发上传时全耗在这上面。关掉它，解码直接在内存里做。
         javax.imageio.ImageIO.setUseCache(false);
@@ -810,6 +811,10 @@ public class FileServiceImpl implements FileService {
     private final java.util.concurrent.ConcurrentHashMap<Long, Object> transcodeLocks =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Live Photo 悬停预览的短视频缓存写入锁。 */
+    private final java.util.concurrent.ConcurrentHashMap<Long, Object> livePreviewLocks =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public File transcodeToMp4(Long id) {
         FileInfo info = getById(id);
@@ -874,6 +879,72 @@ public class FileServiceImpl implements FileService {
                 return null;
             } finally {
                 transcodeLocks.remove(id, lock);
+            }
+        }
+    }
+
+    /**
+     * 生成 Live Photo 悬停预览：只取前 3 秒、长边不超过 720、去掉音轨，
+     * 与原始 MOV 和完整播放转码分开缓存，避免鼠标扫过相册时触发大文件转码。
+     */
+    @Override
+    public File resolveLivePhotoPreview(Long id) {
+        FileInfo info = getById(id);
+        if (!FileType.VIDEO.name().equals(info.getFileType())
+                || info.getPairedFileId() == null
+                || !".mov".equals(getExtension(info.getFileName()))) {
+            return null;
+        }
+        File src = new File(storageRoot, info.getFilePath());
+        if (!src.exists() || !isFfmpegAvailable()) {
+            return null;
+        }
+        File dir = new File(storageRoot, ".live-preview");
+        File out = new File(dir, id + ".mp4");
+        if (out.exists() && out.length() > 0) {
+            return out;
+        }
+
+        Object lock = livePreviewLocks.computeIfAbsent(id, k -> new Object());
+        synchronized (lock) {
+            if (out.exists() && out.length() > 0) {
+                return out;
+            }
+            dir.mkdirs();
+            File tmp = new File(dir, id + ".mp4.tmp");
+            try {
+                ProcessBuilder pb = new ProcessBuilder(
+                        ffmpegPath, "-y", "-i", src.getAbsolutePath(),
+                        "-t", "3", "-vf", "scale=w='min(720,iw)':h=-2",
+                        "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                        "-movflags", "+faststart", tmp.getAbsolutePath());
+                pb.redirectErrorStream(true);
+                Process p = pb.start();
+                // 持续排空 ffmpeg 输出，避免 Windows 管道缓冲区写满后进程死锁。
+                try (java.io.InputStream in = p.getInputStream()) {
+                    byte[] buf = new byte[4096];
+                    while (in.read(buf) != -1) {
+                        // 丢弃日志
+                    }
+                }
+                boolean finished = p.waitFor(60, TimeUnit.SECONDS);
+                if (!finished) {
+                    p.destroyForcibly();
+                    tmp.delete();
+                    return null;
+                }
+                if (p.exitValue() == 0 && tmp.exists() && tmp.length() > 0) {
+                    Files.move(tmp.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    return out;
+                }
+                tmp.delete();
+                return null;
+            } catch (Exception e) {
+                tmp.delete();
+                log.debug("Live Photo 悬停预览生成失败 id={}: {}", id, e.getMessage());
+                return null;
+            } finally {
+                livePreviewLocks.remove(id, lock);
             }
         }
     }

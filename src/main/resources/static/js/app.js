@@ -98,6 +98,11 @@ function extOf(name) {
     return name.slice(name.lastIndexOf('.') + 1).toUpperCase().slice(0, 5);
 }
 
+function supportsLivePhotoHover() {
+    return !!(window.matchMedia
+        && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+}
+
 // 无缩略图时的占位：视频给播放面，其他给文件图标
 function fallbackMarkup(type) {
     if (type === 'VIDEO') {
@@ -845,6 +850,48 @@ function renderCard(f) {
             thumb.appendChild(badge);
         };
         thumb.appendChild(img);
+
+        // Live Photo 只在桌面悬停时按需请求短视频，移动端和触摸设备不预加载。
+        if (type === 'IMAGE' && f.pairedFileId && supportsLivePhotoHover()) {
+            const liveVideo = document.createElement('video');
+            liveVideo.className = 'live-photo-preview';
+            liveVideo.muted = true;
+            liveVideo.loop = true;
+            liveVideo.playsInline = true;
+            liveVideo.preload = 'none';
+            liveVideo.setAttribute('aria-hidden', 'true');
+            liveVideo.dataset.src = mediaUrl(`/api/files/${f.pairedFileId}/live-preview`);
+            liveVideo.addEventListener('error', () => {
+                thumb.classList.remove('live-photo-playing');
+            });
+            thumb.appendChild(liveVideo);
+
+            const liveBadge = document.createElement('span');
+            liveBadge.className = 'badge live-badge';
+            liveBadge.textContent = 'LIVE';
+            thumb.appendChild(liveBadge);
+
+            let hoverTimer = null;
+            thumb.addEventListener('pointerenter', () => {
+                if (selectMode || selected.size > 0) return;
+                clearTimeout(hoverTimer);
+                hoverTimer = setTimeout(() => {
+                    if (!liveVideo.src) {
+                        liveVideo.src = liveVideo.dataset.src;
+                        liveVideo.load();
+                    }
+                    liveVideo.play().then(() => {
+                        thumb.classList.add('live-photo-playing');
+                    }).catch(() => { /* 浏览器拒绝自动播放时保留静态缩略图 */ });
+                }, 180);
+            });
+            thumb.addEventListener('pointerleave', () => {
+                clearTimeout(hoverTimer);
+                liveVideo.pause();
+                try { liveVideo.currentTime = 0; } catch (e) { /* 尚未加载元数据 */ }
+                thumb.classList.remove('live-photo-playing');
+            });
+        }
         thumb.title = type === 'IMAGE' ? '点击预览' : '点击播放';
         thumb.onclick = () => {
             // 已进入选择态时，点击卡片主体改为切换勾选，避免误触预览

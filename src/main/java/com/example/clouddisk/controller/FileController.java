@@ -282,6 +282,21 @@ public class FileController {
         streamFile(file, contentType, request, response);
     }
 
+    /** Live Photo 悬停预览短片：独立于原始 MOV 和完整播放转码，最多 3 秒。 */
+    @GetMapping("/{id}/live-preview")
+    public void livePreview(@PathVariable Long id,
+                            HttpServletRequest request,
+                            HttpServletResponse response) throws IOException {
+        File file = fileService.resolveLivePhotoPreview(id);
+        if (file == null) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        response.setHeader("Content-Disposition", "inline; filename=\"live-preview-" + id + ".mp4\"");
+        response.setHeader("Cache-Control", "private, max-age=604800");
+        streamFile(file, "video/mp4", request, response);
+    }
+
     /** 缩略图 / 视频封面（支持 Range） */
     @GetMapping("/{id}/thumb")
     public void thumb(@PathVariable Long id, HttpServletRequest request, HttpServletResponse response) throws IOException {
