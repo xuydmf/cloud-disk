@@ -457,6 +457,11 @@ public class FileServiceImpl implements FileService {
                 qw.eq(FileInfo::getGroupId, groupId);
             }
         }
+        // 默认相册把 Live Photo 作为一个资产展示：照片卡片负责预览，配对 MOV 不再重复占位。
+        // 用户明确切换到“视频”筛选时仍显示 MOV，保留对原始视频的独立管理能力。
+        if (type == null || !FileType.VIDEO.name().equalsIgnoreCase(type.trim())) {
+            qw.apply("(file_type <> 'VIDEO' OR paired_file_id IS NULL)");
+        }
         String day = normalizeDate(date);
         if (day != null) {
             // 与日期条/月份相册共用同一套「有拍摄时间用拍摄时间，没有就用上传时间」的口径；
