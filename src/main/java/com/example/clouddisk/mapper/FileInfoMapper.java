@@ -90,6 +90,26 @@ public interface FileInfoMapper extends BaseMapper<FileInfo> {
     FileInfo selectLiveByNameAndSize(@Param("name") String name, @Param("size") long size);
 
     /**
+     * 查找同一媒体资产键下尚未配对的另一侧文件。
+     * Live Photo 只允许照片（JPG/HEIC 等）与 MOV 配对，调用方负责校验扩展名和时间。
+     */
+    @Select("SELECT * FROM file_info WHERE deleted = 0 AND paired_file_id IS NULL "
+            + "AND media_key = #{mediaKey} AND file_type = #{fileType} AND id <> #{id} "
+            + "ORDER BY id DESC LIMIT 1")
+    FileInfo selectUnpairedByMediaKeyAndType(@Param("mediaKey") String mediaKey,
+                                             @Param("fileType") String fileType,
+                                             @Param("id") Long id);
+
+    /** 建立一侧的配对关系；已被其他请求配对的记录不会被覆盖。 */
+    @Update("UPDATE file_info SET paired_file_id = #{pairedId} "
+            + "WHERE id = #{id} AND deleted = 0 AND paired_file_id IS NULL")
+    int linkPairedFile(@Param("id") Long id, @Param("pairedId") Long pairedId);
+
+    /** 配对的第二侧写入失败时回滚第一侧，避免出现单向关系。 */
+    @Update("UPDATE file_info SET paired_file_id = NULL WHERE id = #{id} AND paired_file_id = #{pairedId}")
+    int unlinkPairedFile(@Param("id") Long id, @Param("pairedId") Long pairedId);
+
+    /**
      * 按「拍摄日期」聚合：相册顶部那条日期条用它。
      *
      * <p>没有拍摄时间的记录（老数据、取不到的格式）回退到上传日期，

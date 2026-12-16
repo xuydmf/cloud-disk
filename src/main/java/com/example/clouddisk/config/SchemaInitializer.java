@@ -56,6 +56,22 @@ public class SchemaInitializer implements CommandLineRunner {
                         + "COMMENT '拍摄时间，NULL=未知（按上传时间展示）'");
                 log.info("已为 file_info 增加 captured_time 字段（相册按日期分组）");
             }
+
+            // Live Photo：照片与同名 MOV 使用媒体键关联，配对关系互相记录对方 id。
+            if (!columnExists(conn, "file_info", "media_key")) {
+                st.execute("ALTER TABLE file_info ADD COLUMN media_key VARCHAR(255) NULL "
+                        + "COMMENT '媒体资产键，用于 Live Photo 配对'");
+                log.info("已为 file_info 增加 media_key 字段（Live Photo 配对）");
+            }
+            if (!columnExists(conn, "file_info", "paired_file_id")) {
+                st.execute("ALTER TABLE file_info ADD COLUMN paired_file_id BIGINT NULL "
+                        + "COMMENT '配对媒体文件 ID，照片与 MOV 互指'");
+                log.info("已为 file_info 增加 paired_file_id 字段（Live Photo 配对）");
+            }
+            if (!indexExists(conn, "file_info", "idx_media_key")) {
+                st.execute("ALTER TABLE file_info ADD KEY idx_media_key (media_key, file_type, deleted)");
+                log.info("已为 file_info 增加 idx_media_key 索引");
+            }
             // 历史已删除数据回填删除时间，否则它们永远算不出超期
             int backfilled = st.executeUpdate(
                     "UPDATE file_info SET deleted_time = IFNULL(update_time, NOW()) "

@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.io.Serializable;
@@ -46,6 +47,18 @@ public class FileInfo implements Serializable {
 
     /** 文件指纹（MD5），可用于秒传 */
     private String md5;
+
+    /**
+     * 媒体资产键：同一 Live Photo 的照片与 MOV 使用相同的原始文件名主干。
+     * 仅用于服务端配对，不返回给前端。
+     */
+    @JsonIgnore
+    private String mediaKey;
+
+    /**
+     * 配对媒体文件 ID。照片记录指向 MOV，MOV 记录指向照片；普通文件为 NULL。
+     */
+    private Long pairedFileId;
 
     /** 逻辑删除：0-正常 1-已删（已删的进回收站） */
     private Integer deleted;

@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS file_info (
     file_type     VARCHAR(16)  NOT NULL                COMMENT 'IMAGE / VIDEO / OTHER',
     group_id      BIGINT       DEFAULT NULL            COMMENT '所属分组, NULL=未分组',
     md5           VARCHAR(64)  DEFAULT NULL            COMMENT '文件指纹(可用于秒传/去重)',
+    media_key     VARCHAR(255) DEFAULT NULL            COMMENT '媒体资产键，用于 Live Photo 配对',
+    paired_file_id BIGINT      DEFAULT NULL            COMMENT '配对媒体文件 ID，照片与 MOV 互指',
     deleted       TINYINT      NOT NULL DEFAULT 0      COMMENT '逻辑删除: 0-正常 1-在回收站',
     deleted_time  DATETIME     DEFAULT NULL            COMMENT '进入回收站的时间, NULL=未删除',
     captured_time DATETIME     DEFAULT NULL            COMMENT '拍摄时间, NULL=未知(按上传时间展示)',
@@ -30,6 +32,7 @@ CREATE TABLE IF NOT EXISTS file_info (
     KEY idx_file_type (file_type),
     KEY idx_create_time (create_time),
     KEY idx_md5 (md5),
+    KEY idx_media_key (media_key, file_type, deleted),
     KEY idx_group_id (group_id),
     KEY idx_captured_time (captured_time),
     KEY idx_deleted_time (deleted, deleted_time)

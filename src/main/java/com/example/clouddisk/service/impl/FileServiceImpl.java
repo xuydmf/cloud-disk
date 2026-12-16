@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -208,6 +209,7 @@ public class FileServiceImpl implements FileService {
         info.setContentType(contentType);
         info.setFileType(detectType(contentType, getExtension(originalName)).name());
         info.setMd5(computeMd5(target));
+        info.setMediaKey(mediaKey(originalName));
         info.setDeleted(0);
         info.setGroupId(groupId != null && groupId > 0 ? groupId : null);
         info.setCapturedTime(saneCapturedTime(capturedTimeMillis));
@@ -248,6 +250,10 @@ public class FileServiceImpl implements FileService {
         }
         long t2 = System.currentTimeMillis();
 
+        // iPhone Live Photo 通常以同名 HEIC/JPG + MOV 两个文件交付。
+        // 两个文件可以先后到达，因此每次登记完成后都尝试补齐双向关系。
+        linkLivePhotoIfPossible(info, originalName);
+
         // 图片：交给 AI 判断是否该归入某个已有分组。
         // 异步执行，识别失败/超时都不会影响上传结果。
         if (isImage) {
@@ -266,6 +272,74 @@ public class FileServiceImpl implements FileService {
                     t2 - t0, t1 - t0, t2 - t1, originalName);
         }
         return info;
+    }
+
+    /**
+     * 为同名照片和 MOV 建立双向配对关系。
+     *
+     * <p>只接受 Live Photo 常见的照片扩展名与 MOV，避免把普通的同名视频误认成动态照片；
+     * 两边都有拍摄时间时还要求相差不超过 10 秒。配对过程使用媒体键分段锁，
+     * 并在第二侧写入失败时回滚第一侧，保证不会产生单向关系。</p>
+     */
+    private void linkLivePhotoIfPossible(FileInfo info, String originalName) {
+        if (info == null || info.getId() == null || info.getMediaKey() == null) {
+            return;
+        }
+        String ext = getExtension(originalName);
+        boolean photo = FileType.IMAGE.name().equals(info.getFileType()) && isLivePhotoImageExt(ext);
+        boolean motion = FileType.VIDEO.name().equals(info.getFileType()) && ".mov".equals(ext);
+        if (!photo && !motion) {
+            return;
+        }
+
+        String otherType = photo ? FileType.VIDEO.name() : FileType.IMAGE.name();
+        synchronized (lockFor("live:" + info.getMediaKey(), 0)) {
+            FileInfo other = fileInfoMapper.selectUnpairedByMediaKeyAndType(
+                    info.getMediaKey(), otherType, info.getId());
+            if (other == null || !isLivePhotoImageExt(getExtension(other.getFileName()))
+                    && !".mov".equals(getExtension(other.getFileName()))) {
+                return;
+            }
+            if (!capturedTimesClose(info.getCapturedTime(), other.getCapturedTime())) {
+                return;
+            }
+            int first = fileInfoMapper.linkPairedFile(info.getId(), other.getId());
+            if (first == 0) {
+                return;
+            }
+            int second = fileInfoMapper.linkPairedFile(other.getId(), info.getId());
+            if (second == 0) {
+                fileInfoMapper.unlinkPairedFile(info.getId(), other.getId());
+                return;
+            }
+            info.setPairedFileId(other.getId());
+            other.setPairedFileId(info.getId());
+            log.info("Live Photo 配对完成 image/video ids={}/{} key={}",
+                    photo ? info.getId() : other.getId(),
+                    photo ? other.getId() : info.getId(), info.getMediaKey());
+        }
+    }
+
+    private boolean isLivePhotoImageExt(String ext) {
+        return ".jpg".equals(ext) || ".jpeg".equals(ext)
+                || ".heic".equals(ext) || ".heif".equals(ext);
+    }
+
+    private boolean capturedTimesClose(LocalDateTime a, LocalDateTime b) {
+        if (a == null || b == null) {
+            return true;
+        }
+        return Math.abs(java.time.Duration.between(a, b).getSeconds()) <= 10;
+    }
+
+    /** 原始文件名去掉扩展名后作为媒体资产键，大小写不敏感。 */
+    private String mediaKey(String fileName) {
+        String safe = sanitizeFileName(fileName).toLowerCase(Locale.ROOT);
+        int dot = safe.lastIndexOf('.');
+        if (dot > 0) {
+            safe = safe.substring(0, dot);
+        }
+        return safe.trim();
     }
 
     /**
