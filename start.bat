@@ -39,20 +39,14 @@ if errorlevel 1 (
 echo [1/3] 代码已更新至最新。
 echo.
 
-echo [2/3] 正在编译打包最新代码 (mvn clean package -DskipTests)...
-call mvn clean package -DskipTests
+echo [2/3] 正在编译最新代码 (mvn clean compile -DskipTests)...
+call mvn clean compile -DskipTests
 if errorlevel 1 (
     echo.
-    echo [错误] Maven 编译打包失败，请查看上方报错信息。
+    echo [错误] Maven 编译失败，请查看上方报错信息。
     goto :fail
 )
-
-set "JAR_FILE=target\cloud-disk.jar"
-if not exist "%JAR_FILE%" (
-    echo [错误] 未找到打包产物: %JAR_FILE%
-    goto :fail
-)
-echo [2/3] 编译打包成功: %JAR_FILE%
+echo [2/3] 编译成功。
 echo.
 
 set "APP_PORT=8080"
@@ -65,7 +59,7 @@ for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%APP_PORT% " ^| findstr "LI
 
 echo [3/3] 正在启动云盘服务 (http://localhost:%APP_PORT%)...
 echo ------------------------------------------------------------
-java -Dfile.encoding=UTF-8 -jar "%JAR_FILE%"
+call mvn spring-boot:run -Dspring-boot.run.jvmArguments="-Dfile.encoding=UTF-8"
 set "EXIT_CODE=%ERRORLEVEL%"
 
 echo.

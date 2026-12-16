@@ -4,8 +4,7 @@ const $$ = (sel) => document.querySelectorAll(sel);
 let currentType = '';
 let currentKeyword = '';
 let currentGroupId = null;   // null=全部, 0=未分组, >0=指定分组
-let currentDate = null;      // null=不限日期，'YYYY-MM'=按月，'YYYY-MM-DD'=按天
-let dateList = [];           // 日期条数据：[{day, count, size}]，按日期倒序
+let currentDate = null;      // 手机端按月浏览时的月份，格式 YYYY-MM
 let monthList = [];          // 月份聚合数据：[{month, count, size, coverId}]，按月份倒序
 let allAlbumCoverId = null;  // 「全部照片」相册封面缓存，切换分组时保持封面不闪烁
 let allAlbumTotal = 0;       // 「全部照片」总数缓存
@@ -192,7 +191,7 @@ function currentViewName() {
         base += ' · ' + (g ? g.name : '分组');
     }
     if (currentDate) {
-        base += ' · ' + formatDayShort(currentDate);
+        base += ' · ' + formatMonthZh(currentDate).full;
     }
     return base;
 }
@@ -227,7 +226,7 @@ async function loadFiles(opts) {
     if (currentType) url += '&type=' + encodeURIComponent(currentType);
     if (currentKeyword) url += '&keyword=' + encodeURIComponent(currentKeyword);
     if (currentGroupId !== null) url += '&groupId=' + currentGroupId;
-    if (currentDate) url += '&date=' + encodeURIComponent(currentDate);
+    if (currentDate && currentDate.length === 7) url += '&date=' + encodeURIComponent(currentDate);
     const res = await api(url);
     if (seq !== listLoadSeq) return false;
     if (res.code !== 0) { toast(res.message || '加载失败'); return false; }
@@ -241,92 +240,10 @@ async function loadFiles(opts) {
     updateTitle();
     renderStats();
     if (!append) {
-        loadDateBar();   // 日期条和列表用同一套过滤条件，追加页时不必重拉
         loadMonthGrid(); // 手机端按月相册聚合
     }
     syncMobileLayout();
     return true;
-}
-
-// ---------------- 日期（相册按天分组） ----------------
-/** 这一条记录归到哪一天：优先拍摄时间，没有就用上传时间 */
-function dayKeyOf(f) {
-    const raw = f.capturedTime || f.createTime || '';
-    return String(raw).slice(0, 10);
-}
-
-function todayKey() {
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-/** '2026-11-09' → { y, m, d, week }，不走 Date 解析字符串，避免时区把它挪一天 */
-function parseDay(key) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key || '');
-    if (!m) return null;
-    const y = Number(m[1]);
-    const mo = Number(m[2]);
-    const d = Number(m[3]);
-    const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(y, mo - 1, d).getDay()];
-    return { y: y, m: mo, d: d, week: week };
-}
-
-/** 标题/胶囊用的短标签：今天 / 昨天 / 11-09 / 2026年十月 */
-function formatDayShort(key) {
-    if (!key) return '';
-    if (/^\d{4}-\d{2}$/.test(key)) return formatMonthZh(key).full;
-    const today = todayKey();
-    if (key === today) return '今天';
-    const dt = new Date();
-    dt.setDate(dt.getDate() - 1);
-    const p = (n) => String(n).padStart(2, '0');
-    const yest = `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
-    if (key === yest) return '昨天';
-    const info = parseDay(key);
-    return info ? `${info.m}-${String(info.d).padStart(2, '0')}` : key;
-}
-
-/** 分组头用的长标签：今天 · 周日 / 2026年11月9日 · 周日 */
-function formatDayLong(key) {
-    const info = parseDay(key);
-    if (!info) return key || '未知日期';
-    const short = formatDayShort(key);
-    const isTodayOrYest = short === '今天' || short === '昨天';
-    const datePart = isTodayOrYest
-        ? short
-        : `${info.y}年${info.m}月${info.d}日`;
-    return `${datePart} · ${info.week}`;
-}
-
-function dayStat(key) {
-    return dateList.find((d) => d.day === key) || null;
-}
-
-/** 拉日期聚合，渲染顶部那条日期条 */
-async function loadDateBar() {
-    let url = '/api/files/dates';
-    const qs = [];
-    if (currentType) qs.push('type=' + encodeURIComponent(currentType));
-    if (currentKeyword) qs.push('keyword=' + encodeURIComponent(currentKeyword));
-    if (currentGroupId !== null) qs.push('groupId=' + currentGroupId);
-    if (qs.length) url += '?' + qs.join('&');
-    const res = await api(url);
-    if (res.code !== 0) return;
-    dateList = (res.data || []).map((d) => ({
-        day: d.day,
-        count: Number(d.count || 0),
-        size: Number(d.size || 0)
-    }));
-    // 选中的那天可能已经空了（删光了 / 换了筛选条件），退回「全部」；按月模式(YYYY-MM)不在此处清空
-    if (currentDate && currentDate.length === 10 && !dateList.some((d) => d.day === currentDate)) {
-        currentDate = null;
-        currentPage = 1;
-        loadFiles();
-        return;
-    }
-    renderDayBar();
-    refreshDayHeads();
 }
 
 const ZH_MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
@@ -353,9 +270,9 @@ function isMobileTimeline() {
     return !!(window.matchMedia && window.matchMedia('(max-width: 680px)').matches);
 }
 
-// PC 端图片菜单采用滚动到底自动追加；手机端沿用相册无限滚动。
+// 工作台主列表统一采用滚动到底自动追加；回收站使用独立分页页面。
 function usesInfiniteFileScroll() {
-    return isMobileTimeline() || currentType === 'IMAGE';
+    return true;
 }
 
 /**
@@ -628,10 +545,8 @@ function syncMobileLayout() {
     }
 
     const pagination = $('#pagination');
-    const dayBar = $('#dayBar');
-    const desktopImageFeed = !isMobileTimeline() && currentType === 'IMAGE';
-    if (pagination) pagination.hidden = desktopImageFeed;
-    if (dayBar) dayBar.hidden = desktopImageFeed;
+    const desktopInfiniteFeed = !isMobileTimeline() && usesInfiniteFileScroll();
+    if (pagination) pagination.hidden = desktopInfiniteFeed;
     renderMobileLoadMore();
     // 若当前屏未填满且仍有下一页，自动补拉下一页
     if (usesInfiniteFileScroll() && !overview) {
@@ -708,66 +623,6 @@ function maybeLoadMoreMobile() {
     if (!el || el.hidden) return;
     nextLoadUnlockY = window.scrollY + Math.max(120, Math.round(window.innerHeight * 0.35));
     loadNextPageMobile();
-}
-
-/**
- * 网格里的分组头先画出来了（列表接口先返回，日期聚合后到），这里把计数补正。
- * 不重画整个网格，避免图片重新加载闪一下。
- */
-function refreshDayHeads() {
-    document.querySelectorAll('.day-head').forEach((head) => {
-        const stat = dayStat(head.dataset.day);
-        const n = head.querySelector('.day-head-n');
-        if (stat && n) {
-            n.textContent = `${stat.count} 项 · ${formatSize(stat.size)}`;
-        }
-    });
-}
-
-function renderDayBar() {
-    const el = $('#dayBar');
-    if (!el) return;
-    if (dateList.length <= 1) {
-        // 只有一天时这条没有信息量，藏起来，别占手机屏幕
-        el.hidden = true;
-        el.innerHTML = '';
-        return;
-    }
-    el.hidden = false;
-    el.innerHTML = '';
-
-    const total = dateList.reduce((s, d) => s + d.count, 0);
-    const all = document.createElement('button');
-    all.type = 'button';
-    all.className = 'day-chip' + (currentDate ? '' : ' active');
-    all.innerHTML = `<b>全部</b><span>${total}</span>`;
-    all.onclick = () => pickDate(null);
-    el.appendChild(all);
-
-    dateList.forEach((d) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'day-chip' + (currentDate === d.day ? ' active' : '');
-        b.innerHTML = `<b>${formatDayShort(d.day)}</b><span>${d.count}</span>`;
-        b.title = `${formatDayLong(d.day)} · ${d.count} 项 · ${formatSize(d.size)}`;
-        b.onclick = () => pickDate(d.day);
-        el.appendChild(b);
-    });
-}
-
-function pickDate(day) {
-    currentDate = (day && day !== currentDate) ? day : null;
-    currentPage = 1;
-    clearSelection();
-    loadFiles();
-    // 让选中的胶囊滚进可视区（手机上这条是横向滚动的）
-    setTimeout(() => {
-        const active = document.querySelector('#dayBar .day-chip.active');
-        const bar = $('#dayBar');
-        if (active && bar) {
-            bar.scrollLeft = Math.max(0, active.offsetLeft - 12);
-        }
-    }, 0);
 }
 
 // ---------------- 分页控件 ----------------
@@ -891,17 +746,7 @@ function renderGrid(list) {
         return;
     }
     empty.hidden = true;
-    // 按日期插入分组头（全宽一行），一眼看出哪天传了哪些。
-    // 跨天时同一个日期只出一行；同一天内保持服务端给的顺序（上传时间倒序）。
-    let lastDay = null;
-    list.forEach((f) => {
-        const day = dayKeyOf(f);
-        if (day !== lastDay) {
-            grid.appendChild(renderDayHead(day));
-            lastDay = day;
-        }
-        grid.appendChild(renderCard(f));
-    });
+    list.forEach((f) => grid.appendChild(renderCard(f)));
     syncSelection();
 }
 
@@ -909,20 +754,10 @@ function renderGrid(list) {
 function appendGrid(list) {
     const grid = $('#grid');
     if (!grid || !list.length) return;
-    const prev = lastRecords[lastRecords.length - 1];
     lastRecords = lastRecords.concat(list);
     lastPageCount = lastRecords.length;
-    let lastDay = prev ? dayKeyOf(prev) : null;
-    list.forEach((f) => {
-        const day = dayKeyOf(f);
-        if (day !== lastDay) {
-            grid.appendChild(renderDayHead(day));
-            lastDay = day;
-        }
-        grid.appendChild(renderCard(f));
-    });
+    list.forEach((f) => grid.appendChild(renderCard(f)));
     syncSelection();
-    refreshDayHeads();
 }
 
 // 手机端：下拉刷新（回到顶部后继续下拉，松手重载第一页）
@@ -985,20 +820,6 @@ function appendGrid(list) {
         if (!refreshing) setHeight(0);
     });
 })();
-
-/** 网格里的日期分组头：今天 · 周日 · 19 项 · 78.4 MB */
-function renderDayHead(day) {
-    const head = document.createElement('div');
-    head.className = 'day-head';
-    head.dataset.day = day;
-    const stat = dayStat(day);
-    // 计数优先用「那天全库有多少」（日期条的聚合），只有本页时退回同页张数
-    const count = stat ? stat.count : lastRecords.filter((f) => dayKeyOf(f) === day).length;
-    const size = stat ? stat.size : null;
-    head.innerHTML = `<span class="day-head-t">${formatDayLong(day)}</span>`
-        + `<span class="day-head-n">${count} 项${size != null ? ' · ' + formatSize(size) : ''}</span>`;
-    return head;
-}
 
 function renderCard(f) {
     const card = document.createElement('div');
@@ -1101,11 +922,8 @@ function syncSelection() {
     if (cnt) cnt.textContent = n;
     const all = $('#batchAll');
     if (all) {
-        // 选了某一天时，这个按钮变成「全选这天」（跨页）
-        const dayTotal = currentDate ? ((dayStat(currentDate) || {}).count || 0) : 0;
-        const picked = currentDate ? selected.size >= dayTotal && dayTotal > 0
-            : (n > 0 && n === lastPageCount);
-        const label = picked ? '取消全选' : (currentDate ? '全选这天' : '全选本页');
+        const picked = n > 0 && n === lastPageCount;
+        const label = picked ? '取消全选' : '全选本页';
         const span = all.querySelector('span');
         if (span) span.textContent = label;
         all.title = label;
@@ -1157,11 +975,6 @@ function setSelectMode(on) {
 }
 
 function toggleSelectAll() {
-    // 选中了某一天时，「全选」= 全选那一天（跨页、走服务端取 id），否则还是全选本页
-    if (currentDate) {
-        selectWholeDay();
-        return;
-    }
     if (lastPageCount === 0) return;
     if (selected.size === lastPageCount) {
         selected.clear();
@@ -1170,30 +983,6 @@ function toggleSelectAll() {
     }
     applySelectionToDom();
     syncSelection();
-}
-
-/** 全选当前日期下的所有文件（不受分页限制） */
-async function selectWholeDay() {
-    const stat = dayStat(currentDate);
-    const total = stat ? stat.count : 0;
-    if (total > 0 && selected.size === total) {
-        clearSelection();
-        return;
-    }
-    const qs = [];
-    if (currentType) qs.push('type=' + encodeURIComponent(currentType));
-    if (currentKeyword) qs.push('keyword=' + encodeURIComponent(currentKeyword));
-    if (currentGroupId !== null) qs.push('groupId=' + currentGroupId);
-    qs.push('date=' + encodeURIComponent(currentDate));
-    const res = await api('/api/files/ids?' + qs.join('&'));
-    if (res.code !== 0) { toast(res.message || '加载失败'); return; }
-    const ids = res.data || [];
-    if (!ids.length) { toast('这天没有文件'); return; }
-    selected.clear();
-    ids.forEach((id) => selected.add(id));
-    applySelectionToDom();
-    syncSelection();
-    toast(`已选中 ${formatDayShort(currentDate)} 的 ${ids.length} 项`);
 }
 
 function mkBtn(label, fn, danger, icon) {
@@ -2225,7 +2014,7 @@ function confirmUploadBatch(files) {
         if (r.day !== lastDay) {
             const head = document.createElement('div');
             head.className = 'sheet-day';
-            head.innerHTML = `<span>${formatDayLong(r.day)}</span><em></em>`;
+            head.innerHTML = `<span>${r.day}</span><em></em>`;
             listEl.appendChild(head);
             r.head = head;
             lastDay = r.day;

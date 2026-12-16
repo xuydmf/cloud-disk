@@ -1303,94 +1303,6 @@ kbd {
 }
 
 /* ============================================================
-   日期条 + 日期分组头（相册按天看）
-   ============================================================ */
-
-/* 手机上是一排横向滚动的小胶囊：全部 · 11-09 19 · 11-06 21 … */
-.daybar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 12px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    scroll-snap-type: x proximity;
-}
-
-.daybar::-webkit-scrollbar { display: none; }
-
-.daybar[hidden] { display: none; }
-
-.day-chip {
-    flex: none;
-    display: inline-flex;
-    align-items: baseline;
-    gap: 5px;
-    padding: 5px 10px;
-    font-family: inherit;
-    font-size: 12px;
-    color: var(--text-2);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    cursor: pointer;
-    scroll-snap-align: start;
-    transition: border-color .16s var(--ease), color .16s var(--ease), background .16s var(--ease);
-}
-
-.day-chip b { font-weight: 600; letter-spacing: -.01em; }
-
-.day-chip span {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
-}
-
-.day-chip:hover { border-color: var(--accent-line); color: var(--text); }
-
-.day-chip.active {
-    color: var(--accent);
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-}
-
-.day-chip.active span { color: var(--accent); }
-
-/* 网格里的日期分组头：占满一行，把「哪天」和「多少」写清楚 */
-.day-head {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-    margin: 2px 0 -2px;
-    padding: 0 2px 7px;
-    border-bottom: 1px solid var(--line);
-}
-
-.day-head:not(:first-child) { margin-top: 10px; }
-
-.day-head-t {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--text);
-    letter-spacing: -.01em;
-}
-
-.day-head-n {
-    flex: none;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
-}
-
-body[data-view="list"] .day-head { grid-column: auto; }
-
-/* ============================================================
    上传前确认面板（按日期分组列一遍）
    ============================================================ */
 
@@ -1491,7 +1403,7 @@ body[data-view="list"] .day-head { grid-column: auto; }
     --grid-col: 208px;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--grid-col), 1fr));
-    gap: 12px;
+    gap: 16px;
 }
 
 .card {
@@ -1502,16 +1414,14 @@ body[data-view="list"] .day-head { grid-column: auto; }
     border: 1px solid var(--line);
     border-radius: var(--r-md);
     overflow: hidden;
-    box-shadow: var(--sh-1);
+    box-shadow: 0 1px 2px rgba(16, 18, 22, .04);
     animation: fadeUp .3s var(--ease) both;
-    transition: transform .2s var(--ease), box-shadow .22s var(--ease),
-                border-color .16s var(--ease);
+    transition: box-shadow .22s var(--ease), border-color .16s var(--ease);
 }
 
 .card:hover {
-    transform: translateY(-2px);
     border-color: var(--line-strong);
-    box-shadow: var(--sh-2);
+    box-shadow: 0 6px 18px rgba(16, 18, 22, .08);
 }
 
 .card:has(.pick input:checked) {
@@ -4999,7 +4909,6 @@ body[data-view="list"] .grid-zoom-seg { display: none; }
 
     /* 按月总览态时隐藏下方原始文件网格、日期条和分页 */
     body.m-month-overview .grid,
-    body.m-month-overview .daybar,
     body.m-month-overview .pagination,
     body.m-month-overview .list-head {
         display: none !important;
