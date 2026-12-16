@@ -100,7 +100,8 @@ function extOf(name) {
 
 function supportsLivePhotoHover() {
     return !!(window.matchMedia
-        && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+        && window.matchMedia('(hover: hover) and (pointer: fine)').matches
+        && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
 // 无缩略图时的占位：视频给播放面，其他给文件图标

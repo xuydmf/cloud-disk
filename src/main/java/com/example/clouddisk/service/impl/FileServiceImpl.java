@@ -318,7 +318,25 @@ public class FileServiceImpl implements FileService {
             log.info("Live Photo 配对完成 image/video ids={}/{} key={}",
                     photo ? info.getId() : other.getId(),
                     photo ? other.getId() : info.getId(), info.getMediaKey());
+            warmLivePhotoPreviewAsync(photo ? other.getId() : info.getId());
         }
+    }
+
+    /** 配对完成后后台预热短片，鼠标第一次悬停时优先命中缓存。 */
+    private void warmLivePhotoPreviewAsync(Long videoId) {
+        if (videoId == null) {
+            return;
+        }
+        asyncExecutor.submit(() -> {
+            try {
+                File preview = resolveLivePhotoPreview(videoId);
+                if (preview != null && log.isDebugEnabled()) {
+                    log.debug("[live-preview] warmed id={} size={}B", videoId, preview.length());
+                }
+            } catch (Exception e) {
+                log.debug("Live Photo 短片预热失败 id={}: {}", videoId, e.getMessage());
+            }
+        });
     }
 
     private boolean isLivePhotoImageExt(String ext) {
@@ -1239,15 +1257,21 @@ public class FileServiceImpl implements FileService {
                         ffmpegPath, "-y", "-i", src.getAbsolutePath(),
                         "-ss", "00:00:01", "-vframes", "1", "-q:v", "2",
                         out.getAbsolutePath());
+                // Java 8 没有 Redirect.DISCARD；后台排空输出，避免 Windows 管道缓冲区写满。
                 pb.redirectErrorStream(true);
                 Process p = pb.start();
-                int code = p.waitFor();
-                if (code == 0 && out.exists()) {
+                drainProcessOutput(p);
+                boolean finished = p.waitFor(60, TimeUnit.SECONDS);
+                if (finished && p.exitValue() == 0 && out.exists()) {
                     FileInfo update = new FileInfo();
                     update.setId(info.getId());
                     update.setThumbPath(relativeDir + "/" + posterName);
                     fileInfoMapper.updateById(update);
                     log.info("视频封面生成成功: {}", info.getId());
+                } else if (!finished) {
+                    p.destroyForcibly();
+                    out.delete();
+                    log.warn("视频封面生成超时: {}", info.getId());
                 }
             } catch (Exception e) {
                 log.warn("视频封面生成失败: {}", info.getId(), e);
@@ -1260,11 +1284,30 @@ public class FileServiceImpl implements FileService {
             return false;
         }
         try {
-            Process p = new ProcessBuilder(ffmpegPath, "-version").start();
+            ProcessBuilder pb = new ProcessBuilder(ffmpegPath, "-version");
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            drainProcessOutput(p);
             return p.waitFor() == 0;
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** Java 8 兼容的进程输出排空，避免 FFmpeg 在 Windows 上因管道满而死锁。 */
+    private void drainProcessOutput(Process process) {
+        Thread drainer = new Thread(() -> {
+            try (java.io.InputStream in = process.getInputStream()) {
+                byte[] buffer = new byte[4096];
+                while (in.read(buffer) != -1) {
+                    // 丢弃 FFmpeg 日志
+                }
+            } catch (IOException ignored) {
+                // 进程被超时终止时，流关闭属于正常情况
+            }
+        }, "ffmpeg-output-drainer");
+        drainer.setDaemon(true);
+        drainer.start();
     }
 
     /**
