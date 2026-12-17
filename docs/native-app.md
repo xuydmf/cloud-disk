@@ -6,10 +6,10 @@
 ## 1. 它解决什么问题
 
 网页版在 iPhone 上点「照片/视频」选完照片后，系统相册要先把选中的照片**导出成文件**
-（HEIC→JPEG 转码、拷贝、iCloud 原图下载），全部完成才关窗、才触发 `change`。
+（可能包含 HEIC 转码、拷贝和 iCloud 原图下载），全部完成才关窗、才触发 `change`。
 10 张照片大约 2~3 秒，这段时间页面一行 JS 都没有执行，网页没有 API 能提前关窗。
 
-原生壳把「选图」换成 PHPicker：
+原生壳使用自研相册直接读取照片资源：
 
 | | 网页版 `<input type=file>` | App（本工程） |
 |---|---|---|
@@ -37,7 +37,7 @@ src/main/java/.../config/TokenAuthService.java   token（= Spring Session id）�
 依赖：
 
 - `@capacitor/core`、`@capacitor/ios`、`@capacitor/cli` 8.6.0
-- `@capacitor/camera` 8.2.6 —— 照片用 `pickImages()`（系统 PHPicker），视频用 `chooseFromGallery()`
+- `@capacitor/camera` 8.2.6 —— 仅供没有自研相册插件的旧安装包回退使用
 - `@capacitor/file-transfer` 2.0.6 —— 从原生文件路径直传，带进度事件
 
 ## 3. 运行方式（独立 App + token）
@@ -91,16 +91,16 @@ Xcode 里：
 - 点「添加」**先 dismiss 相册**，再由插件在后台逐张 `PHAssetResourceManager.writeData`
   写临时文件；写完才 resolve，期间 JS 显示「正在从相册导入…」；
 - 返回 `{ files: [{ path, webPath, name, size, type, creationDate, isVideo }] }`；
-- 照片 `webPath` → JS 按需读取后压缩；视频 `file://` → 原生 `FileTransfer` 直传。
+- 照片 `webPath` → JS 按需读取并保留原始资源；视频 `file://` → 原生 `FileTransfer` 直传。
 
 原生壳里点「照片/视频」**直接开这个相册**；旧安装包没有插件时退回 `#mediaSheet`（照片/视频面板）。
 权限：`PHPhotoLibrary.requestAuthorization(for: .readWrite)`；拒绝/受限时前端提示去设置。
 
 ### 5.2 照片按需读取
 
-插件导出的是**原文件**（可能是 HEIC）。上传流水线轮到某一张照片时才
-`fetch(webPath)` 读成 Blob（一次一张，内存峰值约等于并发数），再走原来的 canvas 压缩
-（长边 2560 / q86）。不再像 `pickImages` 那样在原生侧预压缩，所以「上传原图」开关仍对照片生效。
+插件导出的是**原始资源**（包括 HEIC）；Live Photo 的配对 MOV 也会一并导出。上传流水线轮到某一张照片时才
+`fetch(webPath)` 读成 Blob（一次一张，避免整批占用内存），然后原样上传，不经 canvas 转码。
+服务器保留原件，并用 FFmpeg 生成 JPEG 缩略图和预览图；旧版 `pickImages` 兼容路径仍使用原生 JPEG 压缩。
 
 ### 5.3 视频原生直传
 
@@ -165,7 +165,7 @@ NSLocalNetworkUsageDescription      连接局域网云盘服务器
 NSAppTransportSecurity              NSAllowsArbitraryLoads = true（放行 http://192.168.x.x）
 ```
 
-PHPicker 正常不触发相册权限弹窗；如果弹了，是 Camera 插件为了取 `metadata`（拍摄时间/大小/格式）。
+自研相册需要照片库读写权限；首次打开时会请求授权，拒绝或受限时由前端提示用户前往设置。
 
 ## 9. 没有 Mac 怎么办
 

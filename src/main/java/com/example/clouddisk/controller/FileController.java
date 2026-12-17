@@ -321,6 +321,11 @@ public class FileController {
             // 无缩略图时回退到原图（仅图片有意义）
             FileInfo info = fileService.getById(id);
             if (FileType.IMAGE.name().equals(info.getFileType())) {
+                String name = info.getFileName() == null ? "" : info.getFileName().toLowerCase();
+                if (name.endsWith(".heic") || name.endsWith(".heif")) {
+                    response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                    return;
+                }
                 thumb = fileService.resolvePhysicalFile(id);
                 contentType = safeContentType(info.getContentType());
             } else {

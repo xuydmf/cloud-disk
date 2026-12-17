@@ -29,8 +29,8 @@
 - **后端**：Spring Boot 2.7.18、Spring MVC、MyBatis-Plus 3.5.7（已适配 **JDK 8**）
 - **数据库**：MySQL 8.0（utf8mb4）
 - **会话**：Spring Session JDBC（登录态落 MySQL，重启不掉线）+ BCrypt 密码
-- **图片处理**：Thumbnailator（缩略图 / 视频封面）
-- **视频转码**：FFmpeg（可选，用于 Apple 等不兼容格式）
+- **图片处理**：Thumbnailator（缩略图 / 视频封面）；HEIC/HEIF 由 FFmpeg 生成浏览器可读的 JPEG 衍生图
+- **视频转码**：FFmpeg（用于 Apple 等不兼容视频及 Live Photo 悬停短片）
 - **表格读写**：Apache POI 5.2.5（xlsx / xls 在线编辑）
 - **前端**：原生 HTML + CSS + JS（零构建，开箱即用）
 - **JDK**：8+（本项目已适配 JDK 8，可直接运行）
@@ -44,7 +44,7 @@
 | JDK | 8+ | ✅ |
 | Maven | 3.5+ | ✅（或用 IDE 构建） |
 | MySQL | 8.0+ | ✅ |
-| FFmpeg | 任意最新版 | ⚠️ 仅视频转码需要（苹果视频兼容） |
+| FFmpeg | 带 HEIC/HEIF 解码支持的版本 | ⚠️ HEIC/HEIF 网页预览、MOV 等视频转码和 Live Photo 悬停短片需要 |
 
 > 本项目已降级适配 JDK 8（Spring Boot 2.7 + javax 命名空间），可直接用本机 JDK 8 运行。
 
@@ -349,8 +349,8 @@ WebKit 到 2024 年 3 月才改掉「iOS 上 HEIC 无条件转 JPEG」的行为
 
 - **没跟上这个修复的老系统**：选什么都要转 JPEG，那 230 ms/张 里有很大一块是转码，网页侧无解。
 - **跟上了的新系统**：`accept="image/*"` 属于「未受限」，相册**直接给 HEIC 原图**，省掉转码；
-  但服务端 ImageIO 解不了 HEIC，缩略图会缺席。所以 9.4 的客户端压缩顺带把 HEIC 转成了 JPEG，
-  列表在 Chrome 里也不会裂。
+  HEIC 原件可以直接上传保留。服务器用 FFmpeg 生成 JPEG 缩略图和预览图，浏览器显示衍生图；
+  普通网页上传仍可按上传压缩设置转成 JPEG，自定义 iOS 相册则直接上传原始资源。
 
 `/picker-test.html` 现在是个 A/B 页，三个变体只差 `accept`：`image/*,video/*`（当前写法）、
 不写 `accept`、显式列出（含 HEIC）。每个按钮点两次（先 1 张、再 20 张），页面上会直接显示
@@ -381,7 +381,7 @@ WebKit 到 2024 年 3 月才改掉「iOS 上 HEIC 无条件转 JPEG」的行为
 | 单张体积（12MP 照片） | 2.5~4 MB | 0.5~0.9 MB |
 | 20 张合计 | 50~80 MB | 8~15 MB |
 | 服务端缩略图解码 | 12MP | 4MP，快 3 倍 |
-| 服务端存 HEIC 的风险 | ImageIO 解不了，Chrome 里图裂 | 统一 JPEG，所有浏览器都能显示 |
+| HEIC/HEIF 处理 | 原件由浏览器直接打开可能不兼容 | 保留原件，服务端生成 JPEG 缩略图和预览图 |
 
 **实测（桌面 Chrome，上行节流到 20 Mbps，20 张合成图）**：
 
@@ -406,8 +406,8 @@ WebKit 到 2024 年 3 月才改掉「iOS 上 HEIC 无条件转 JPEG」的行为
 `<img>` + canvas 约 336 ms，`createImageBitmap` 约 490 ms（多出来的是 48 MB 位图的分配）。
 现在优先 `<img>`，`createImageBitmap` 只做兜底。
 
-> 代价：云端存的是长边 2560 的 JPEG，不是原始分辨率。打印 / 二次裁剪请先开「原图」开关。
-> 这也是为什么开关必须显式可见、而不是藏在设置里。
+> 普通网页上传开启压缩时，云端保存的是长边 2560 的 JPEG；「原图」模式和自定义 iOS 相册会保留原始文件，
+> 服务器单独生成 JPEG 衍生图供浏览。打印 / 二次裁剪请使用原图模式。
 
 ### 9.5 预览弹窗：图片与视频
 
@@ -714,8 +714,8 @@ cloud-disk/
 
 ## 十二、iOS App（Capacitor 独立 App）
 
-网页版在 iPhone 上有一个绕不过去的问题：点「照片/视频」选完照片，**相册要等系统导出完才关**。
-导出（HEIC→JPEG 转码、拷贝、iCloud 原图下载）发生在 `change` 之前，页面一行 JS 都没跑，
+网页文件选择器在 iPhone 上有一个绕不过去的问题：点「照片/视频」选完照片，**相册要等系统导出完才关**。
+系统可能在导出时转码 HEIC、拷贝文件或从 iCloud 下载原图，这些都发生在 `change` 之前，页面一行 JS 都没跑，
 没有 API 能提前关窗。10 张照片大约 2~3 秒。
 
 所以做了一个 Capacitor App，**页面资源打包进安装包**（启动不读服务器网页），接口仍走服务器：
@@ -731,7 +731,7 @@ cloud-disk/
 | 相册界面 | 系统选择器 | 自研「本地相册」：日期分组 + 多选 |
 | 点「添加」关窗 | 等系统导出完（10 张 ≈ 2~3 s） | **立即关**，后台导出 |
 | 等待期间 | 卡住的系统相册 | App 的「正在从相册导入…」 |
-| 照片上传 | Blob → 压缩 → XHR | 原文件按需读取 → canvas 压缩 → 上传 |
+| 照片上传 | Blob → 可选压缩 → XHR | 按需读取并上传原始资源；HEIC 预览由服务器生成 JPEG 衍生图 |
 | 视频上传 | 整段进 WebView 内存 | 原生 `FileTransfer` 从磁盘直传，不进 JS |
 | 启动 | 打开网页 | 本地页面，秒开；断网时列表/上传不可用 |
 | 更新 | 刷新即生效 | 重新 Actions 打包 + 重装 |
@@ -746,7 +746,7 @@ cloud-disk/
 | `static/js/api-bridge.js` | 跨域 API 桥：绝对地址 + Bearer token；网页里原样不动 |
 | `static/js/native.js` | 桥接层：`pickAlbum` / `readFile` / `upload`（FileTransfer）；旧包回退到 `pickPhotos`/`pickVideos` |
 | `app.js#openPicker` | 相册按钮在原生 App 里打开自定义相册（旧包回退 `#mediaSheet`） |
-| `app.js#prepare` | 照片按需读取 + canvas 压缩；视频保留 `nativePath` |
+| `app.js#prepare` | 照片和 Live Photo 配对视频按需读取原始资源；视频保留 `nativePath` |
 | `app.js#uploadNative` | 原生直传，重试 / 重复 / 401 语义与网页直传一致 |
 | `config/TokenAuthService.java` | token 鉴权（复用 Spring Session，30 天滑动过期） |
 

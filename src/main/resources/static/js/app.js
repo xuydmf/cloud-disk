@@ -1843,8 +1843,8 @@ function releaseShrinkSlot() {
 
 /**
  * 把一张大图缩到长边 SHRINK_MAX_EDGE。压不动 / 不划算返回 null，调用方用原图。
- * HEIC 也走这条路：iOS 17.4 起相册不再无条件把 HEIC 转成 JPEG，直接给网页原图，
- * 而服务端 ImageIO 解不了 HEIC —— 缩一次顺带把「Chrome 里图片裂开」也修了。
+ * 普通网页上传中，浏览器能解码的 HEIC 也可在这里转成 JPEG；解码失败会保留原件，
+ * HEIC/HEIF 的网页缩略图与预览由服务端生成 JPEG 衍生图。
  */
 async function shrinkImage(file) {
     if (!file) return null;

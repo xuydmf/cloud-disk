@@ -1,6 +1,5 @@
 import Foundation
 import Capacitor
-import ImageIO
 import Photos
 import UIKit
 import UniformTypeIdentifiers
@@ -16,7 +15,7 @@ import UniformTypeIdentifiers
  *   · lazy=true（推荐）：点「添加」先 dismiss，立即返回轻量 asset 元数据列表（0 磁盘/0 解码内存），
  *     上传流水线轮到哪张再调用 exportAsset 按需导出单张、传完调用 cleanupFile 立即删临时文件；
  *     一次选 150~1000+ 张也不会触发 iOS Jetsam 内存闪退。
- *   · lazy=false（兼容旧前端）：在后台串行 + autoreleasepool + ImageIO 流式转码导出。
+ *   · lazy=false（兼容旧前端）：在后台串行 + autoreleasepool 导出原始资源。
  */
 @objc(PhotoAlbumPlugin)
 public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -286,8 +285,7 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// 把 PHAsset 的原文件写到临时目录。视频走 PHAssetResourceManager，不进 JS；
-    /// 照片里 HEIC/HEIF 优先用 ImageIO 流式转码直接写盘（不经 UIImage，极低内存峰值），
-    /// 其他格式直接导出原文件。
+    /// 导出照片和视频原始资源。HEIC/HEIF 也保持原格式，浏览用 JPEG 由服务端生成并缓存。
     private func write(asset: PHAsset, to dir: URL) -> [String: Any]? {
         let resources = PHAssetResource.assetResources(for: asset)
         let preferred: [PHAssetResourceType] = asset.mediaType == .video
@@ -306,40 +304,20 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         let base = "\(prefix)_\(Self.stampFormatter.string(from: date))_\(UUID().uuidString.prefix(6))"
         let iso = ISO8601DateFormatter().string(from: date)
 
-        var photoItem: [String: Any]
-        // HEIC/HEIF：服务端和电脑浏览器都解不了网格 HDR HEIC，改用 iOS 原生 ImageIO
-        // 直接流式转码写 JPEG 文件（0.92 质量视觉无损，内存与体积大幅低于 1.0 UIImage 方案）。
-        let lowerExt = ext.lowercased()
-        if asset.mediaType == .image && (lowerExt == "heic" || lowerExt == "heif") {
-            let dest = dir.appendingPathComponent("\(base).jpg")
-            if let size = Self.transcodeHeicToJpegFile(asset: asset, dest: dest) {
-                photoItem = [
-                    "path": dest.absoluteString,
-                    "name": "\(base).jpg",
-                    "size": size,
-                    "type": "image/jpeg",
-                    "creationDate": iso,
-                    "isVideo": false
-                ]
-            } else {
-                return nil
-            }
-        } else {
-            let dest = dir.appendingPathComponent("\(base).\(ext)")
-            guard let size = write(resource: resource, to: dest) else {
-                return nil
-            }
-            let mime = UTType(resource.uniformTypeIdentifier)?.preferredMIMEType
-                ?? (asset.mediaType == .video ? "video/quicktime" : "image/jpeg")
-            photoItem = [
-                "path": dest.absoluteString,
-                "name": "\(base).\(ext)",
-                "size": size,
-                "type": mime,
-                "creationDate": iso,
-                "isVideo": asset.mediaType == .video
-            ]
+        let dest = dir.appendingPathComponent("\(base).\(ext)")
+        guard let size = write(resource: resource, to: dest) else {
+            return nil
         }
+        let mime = UTType(resource.uniformTypeIdentifier)?.preferredMIMEType
+            ?? (asset.mediaType == .video ? "video/quicktime" : "image/jpeg")
+        var photoItem: [String: Any] = [
+            "path": dest.absoluteString,
+            "name": "\(base).\(ext)",
+            "size": size,
+            "type": mime,
+            "creationDate": iso,
+            "isVideo": asset.mediaType == .video
+        ]
 
         // Live Photo 是一个 image PHAsset，视频存在同一资产的 pairedVideo resource 中。
         // 把照片和配对 MOV 导出为相同文件主名，服务端即可按一个资产配对，避免依赖拍摄时间猜测。
@@ -388,72 +366,6 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
             return nil
         }
         return size
-    }
-
-    /**
-     * @author xuyaodong&ant
-     * @date 2026/11/30 17:48
-     * @description: 使用 ImageIO 将 HEIC/HEIF 照片直接流式转码写入目标 JPEG 文件，避免全尺寸 UIImage 驻留内存。
-     */
-    private static func transcodeHeicToJpegFile(asset: PHAsset, dest: URL) -> Int64? {
-        // 优先走 requestImageDataAndOrientation + CGImageSource -> CGImageDestination：
-        // 直接保留原始 EXIF/方向并流式编码到磁盘，不分配未压缩 RGBA 位图，内存占用最低。
-        let dataOptions = PHImageRequestOptions()
-        dataOptions.deliveryMode = .highQualityFormat
-        dataOptions.isNetworkAccessAllowed = true
-        dataOptions.isSynchronous = true
-
-        var rawData: Data?
-        PHImageManager.default().requestImageDataAndOrientation(for: asset, options: dataOptions) { data, _, _, _ in
-            rawData = data
-        }
-
-        if let data = rawData,
-           let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-           let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
-            let props: [CFString: Any] = [
-                kCGImageDestinationLossyCompressionQuality: 0.92
-            ]
-            CGImageDestinationAddImageFromSource(destination, source, 0, props as CFDictionary)
-            if CGImageDestinationFinalize(destination) {
-                let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
-                if let size = (attrs?[.size] as? NSNumber)?.int64Value, size > 0 {
-                    return size
-                }
-            }
-            try? FileManager.default.removeItem(at: dest)
-        }
-
-        // 兜底：极少数特殊格式走 PHImageManager 解码成 CGImage 后直接写盘
-        return autoreleasepool {
-            let imgOptions = PHImageRequestOptions()
-            imgOptions.deliveryMode = .highQualityFormat
-            imgOptions.resizeMode = .none
-            imgOptions.isNetworkAccessAllowed = true
-            imgOptions.isSynchronous = true
-
-            var cgImage: CGImage?
-            PHImageManager.default().requestImage(for: asset,
-                                                  targetSize: PHImageManagerMaximumSize,
-                                                  contentMode: .aspectFit,
-                                                  options: imgOptions) { img, _ in
-                cgImage = img?.cgImage
-            }
-            guard let cgImage,
-                  let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-                return nil
-            }
-            let props: [CFString: Any] = [
-                kCGImageDestinationLossyCompressionQuality: 0.92
-            ]
-            CGImageDestinationAddImage(destination, cgImage, props as CFDictionary)
-            guard CGImageDestinationFinalize(destination) else {
-                try? FileManager.default.removeItem(at: dest)
-                return nil
-            }
-            let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
-            return (attrs?[.size] as? NSNumber)?.int64Value
-        }
     }
 
     private static let stampFormatter: DateFormatter = {

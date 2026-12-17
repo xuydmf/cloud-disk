@@ -717,7 +717,11 @@ public class FileServiceImpl implements FileService {
             return src;
         }
         File preview = buildPreview(info, src);
-        return preview != null ? preview : src;
+        if (preview != null) {
+            return preview;
+        }
+        // 只对浏览器可直接解码的格式回退原图；HEIC/HEIF 必须等 JPEG 衍生图生成成功。
+        return isBrowserNativeImage(info.getFileName()) ? src : null;
     }
 
     /** 浏览器稳定支持的原图格式；HEIC/HEIF 统一交给 JPEG 衍生图。 */
@@ -774,8 +778,8 @@ public class FileServiceImpl implements FileService {
                     tmp.delete();
                     return null;
                 }
-                // 解码失败（少见格式、文件损坏）：退回原图，让浏览器自己试
-                log.warn("预览图生成失败，回退原图 id={}: {}", info.getId(), e.getMessage());
+                // 解码失败（少见格式、文件损坏）：由 resolvePreviewFile 决定是否能安全回退原图
+                log.warn("预览图生成失败 id={}: {}", info.getId(), e.getMessage());
                 tmp.delete();
                 return null;
             }
@@ -836,7 +840,8 @@ public class FileServiceImpl implements FileService {
             return;
         }
         int[] dim = readImageSize(src);
-        if (dim != null && Math.max(dim[0], dim[1]) <= PREVIEW_MAX_EDGE) {
+        if (dim != null && Math.max(dim[0], dim[1]) <= PREVIEW_MAX_EDGE
+                && isBrowserNativeImage(info.getFileName())) {
             return;    // 原图够小，浏览时直接用原图
         }
         long t0 = System.currentTimeMillis();
@@ -1085,9 +1090,10 @@ public class FileServiceImpl implements FileService {
 
     private String generateImageThumb(File src, String relativeDir, String storedName) {
         int[] dim = readImageSize(src);
-        // 原图本来就不大（手机截图、聊天转发的小图）：直接让 /thumb 回退到原图，
+        // 浏览器可直接显示且原图本来就不大（手机截图、聊天转发的小图）：/thumb 回退到原图，
         // 省掉一次「解码 + 缩放 + 重编码」。这一步在批量上传时省下的是成倍的时间。
-        if (dim != null && Math.max(dim[0], dim[1]) <= THUMB_SKIP_EDGE) {
+        if (dim != null && Math.max(dim[0], dim[1]) <= THUMB_SKIP_EDGE
+                && isBrowserNativeImage(src.getName())) {
             return null;
         }
         String thumbName = "thumb_" + storedName + ".jpg";
