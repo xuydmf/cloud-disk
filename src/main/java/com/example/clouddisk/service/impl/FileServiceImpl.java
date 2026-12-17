@@ -324,19 +324,7 @@ public class FileServiceImpl implements FileService {
 
     /** 配对完成后后台预热短片，鼠标第一次悬停时优先命中缓存。 */
     private void warmLivePhotoPreviewAsync(Long videoId) {
-        if (videoId == null) {
-            return;
-        }
-        asyncExecutor.submit(() -> {
-            try {
-                File preview = resolveLivePhotoPreview(videoId);
-                if (preview != null && log.isDebugEnabled()) {
-                    log.debug("[live-preview] warmed id={} size={}B", videoId, preview.length());
-                }
-            } catch (Exception e) {
-                log.debug("Live Photo 短片预热失败 id={}: {}", videoId, e.getMessage());
-            }
-        });
+        requestLivePhotoPreview(videoId);
     }
 
     private boolean isLivePhotoImageExt(String ext) {
@@ -874,6 +862,10 @@ public class FileServiceImpl implements FileService {
     private final java.util.concurrent.ConcurrentHashMap<Long, Object> livePreviewLocks =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** 防止状态轮询和上传回调为同一条 Live Photo 重复提交后台任务。 */
+    private final java.util.concurrent.ConcurrentHashMap<Long, Boolean> livePreviewWarmQueued =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public File transcodeToMp4(Long id) {
         FileInfo info = getById(id);
@@ -1006,6 +998,43 @@ public class FileServiceImpl implements FileService {
                 livePreviewLocks.remove(id, lock);
             }
         }
+    }
+
+    @Override
+    public String getLivePhotoPreviewStatus(Long id) {
+        FileInfo info = getById(id);
+        if (!FileType.VIDEO.name().equals(info.getFileType())
+                || info.getPairedFileId() == null
+                || !".mov".equals(getExtension(info.getFileName()))) {
+            return "unsupported";
+        }
+        File out = new File(new File(storageRoot, ".live-preview"), id + ".mp4");
+        if (out.exists() && out.length() > 0) {
+            return "ready";
+        }
+        if (livePreviewWarmQueued.containsKey(id) || livePreviewLocks.containsKey(id)) {
+            return "processing";
+        }
+        return isFfmpegAvailable() ? "pending" : "unavailable";
+    }
+
+    @Override
+    public void requestLivePhotoPreview(Long id) {
+        if (id == null || livePreviewWarmQueued.putIfAbsent(id, Boolean.TRUE) != null) {
+            return;
+        }
+        asyncExecutor.submit(() -> {
+            try {
+                File preview = resolveLivePhotoPreview(id);
+                if (preview != null && log.isDebugEnabled()) {
+                    log.debug("[live-preview] warmed id={} size={}B", id, preview.length());
+                }
+            } catch (Exception e) {
+                log.debug("Live Photo 短片预热失败 id={}: {}", id, e.getMessage());
+            } finally {
+                livePreviewWarmQueued.remove(id);
+            }
+        });
     }
 
     // ---------------------- 私有工具 ----------------------

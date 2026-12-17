@@ -297,6 +297,19 @@ public class FileController {
         streamFile(file, "video/mp4", request, response);
     }
 
+    /** 查询并触发 Live Photo 悬停短片的后台生成，不阻塞前端悬停交互。 */
+    @GetMapping("/{id}/live-preview/status")
+    public Result<Map<String, Object>> livePreviewStatus(@PathVariable Long id) {
+        String status = fileService.getLivePhotoPreviewStatus(id);
+        if ("pending".equals(status)) {
+            fileService.requestLivePhotoPreview(id);
+            status = "processing";
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("status", status);
+        return Result.success(data);
+    }
+
     /** 缩略图 / 视频封面（支持 Range） */
     @GetMapping("/{id}/thumb")
     public void thumb(@PathVariable Long id, HttpServletRequest request, HttpServletResponse response) throws IOException {

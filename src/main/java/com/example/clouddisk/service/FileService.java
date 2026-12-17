@@ -142,6 +142,12 @@ public interface FileService {
      */
     File resolveLivePhotoPreview(Long id);
 
+    /** Live Photo 悬停短片的衍生状态：ready / processing / pending / unavailable / unsupported。 */
+    String getLivePhotoPreviewStatus(Long id);
+
+    /** 请求后台生成 Live Photo 悬停短片；重复请求会合并。 */
+    void requestLivePhotoPreview(Long id);
+
     /**
      * 视频转码为 H.264 MP4（按需 + 缓存），不支持/失败时返回 null
      */

@@ -862,9 +862,6 @@ function renderCard(f) {
             liveVideo.preload = 'none';
             liveVideo.setAttribute('aria-hidden', 'true');
             liveVideo.dataset.src = mediaUrl(`/api/files/${f.pairedFileId}/live-preview`);
-            liveVideo.addEventListener('error', () => {
-                thumb.classList.remove('live-photo-playing');
-            });
             thumb.appendChild(liveVideo);
 
             const liveBadge = document.createElement('span');
@@ -873,24 +870,69 @@ function renderCard(f) {
             thumb.appendChild(liveBadge);
 
             let hoverTimer = null;
+            let statusTimer = null;
             let hovering = false;
+            let previewState = 'idle';
+            let pollCount = 0;
+
+            const markPreviewUnavailable = () => {
+                previewState = 'failed';
+                liveBadge.classList.add('is-unavailable');
+                liveBadge.title = 'Live Photo 预览暂不可用';
+                thumb.classList.remove('live-photo-playing');
+            };
+            liveVideo.addEventListener('error', markPreviewUnavailable);
+
+            const playReadyPreview = () => {
+                if (!hovering) return;
+                if (!liveVideo.src) {
+                    liveVideo.src = liveVideo.dataset.src;
+                    liveVideo.load();
+                }
+                liveVideo.play().then(() => {
+                    if (hovering) thumb.classList.add('live-photo-playing');
+                }).catch(() => { /* 浏览器拒绝自动播放时保留静态缩略图 */ });
+            };
+
+            const pollPreviewStatus = async () => {
+                if (!hovering || previewState === 'failed') return;
+                const res = await api(`/api/files/${f.pairedFileId}/live-preview/status`);
+                if (!hovering) return;
+                const status = res && res.code === 0 && res.data ? res.data.status : '';
+                if (status === 'ready') {
+                    previewState = 'ready';
+                    playReadyPreview();
+                    return;
+                }
+                if (status === 'unsupported' || status === 'unavailable') {
+                    markPreviewUnavailable();
+                    return;
+                }
+                previewState = 'processing';
+                pollCount += 1;
+                if (pollCount > 24) {
+                    markPreviewUnavailable();
+                    return;
+                }
+                statusTimer = setTimeout(pollPreviewStatus, 350);
+            };
+
             thumb.addEventListener('pointerenter', () => {
-                if (selectMode || selected.size > 0) return;
+                if (selectMode || selected.size > 0 || previewState === 'failed') return;
                 hovering = true;
                 clearTimeout(hoverTimer);
                 hoverTimer = setTimeout(() => {
-                    if (!liveVideo.src) {
-                        liveVideo.src = liveVideo.dataset.src;
-                        liveVideo.load();
+                    if (previewState === 'ready') playReadyPreview();
+                    else {
+                        pollCount = 0;
+                        pollPreviewStatus();
                     }
-                    liveVideo.play().then(() => {
-                        if (hovering) thumb.classList.add('live-photo-playing');
-                    }).catch(() => { /* 浏览器拒绝自动播放时保留静态缩略图 */ });
                 }, 180);
             });
             thumb.addEventListener('pointerleave', () => {
                 hovering = false;
                 clearTimeout(hoverTimer);
+                clearTimeout(statusTimer);
                 liveVideo.pause();
                 try { liveVideo.currentTime = 0; } catch (e) { /* 尚未加载元数据 */ }
                 thumb.classList.remove('live-photo-playing');
