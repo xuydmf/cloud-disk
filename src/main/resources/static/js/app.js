@@ -2570,6 +2570,7 @@ async function doUpload(fileList) {
 
     const st = ctx.st;
     let hasImage = false;
+    let livePhotoMotionExportFailed = false;
 
     // 边读边传：每读完一张就丢进队列，上传线程立刻开跑，
     // 不必等 50 张全部读完。总耗时不变，但第一张的反馈从「几秒后」变成「立刻」。
@@ -2635,6 +2636,19 @@ async function doUpload(fileList) {
                 ctx.addTotal(exported.size - item.size);
                 item.size = exported.size;
             }
+            const livePhotoVideo = exported.livePhotoVideo ? {
+                nativePath: exported.livePhotoVideo.path,
+                tempPath: exported.livePhotoVideo.path,
+                name: exported.livePhotoVideo.name,
+                size: exported.livePhotoVideo.size || 0,
+                type: exported.livePhotoVideo.type || 'video/quicktime',
+                lastModified: Date.parse(exported.livePhotoVideo.creationDate || '') || lastModified
+            } : null;
+            if (livePhotoVideo) {
+                ctx.addTotal(livePhotoVideo.size);
+                item.size += livePhotoVideo.size;
+            }
+            if (exported.livePhotoVideoError) livePhotoMotionExportFailed = true;
             if (exported.isVideo) {
                 return {
                     nativePath: exported.path,
@@ -2656,7 +2670,13 @@ async function doUpload(fileList) {
                 item.size = file.size;
             }
             item.f = file;
-            return { blob: file, name: file.name, size: file.size, type: file.type };
+            return {
+                blob: file,
+                name: file.name,
+                size: file.size,
+                type: file.type,
+                livePhotoVideo: livePhotoVideo
+            };
         }
 
         // 原生相册的视频：几百 MB 的东西一旦读进 JS 就是灾难，原样带着路径交给原生上传
@@ -2729,7 +2749,7 @@ async function doUpload(fileList) {
                 job = await prepare(item);
                 if (task) {
                     if (job.name) task.name = job.name;
-                    if (job.size) task.size = job.size;
+                    if (job.size) task.size = job.size + (job.livePhotoVideo ? job.livePhotoVideo.size : 0);
                     if (item.tempPath) task.tempPath = item.tempPath;
                     scheduleTransferRender();
                 }
@@ -2739,8 +2759,12 @@ async function doUpload(fileList) {
                 if (hit) {
                     st.skipped += 1;
                     ctx.fail(item.idx, job, null, '秒传');
+                    const companionUploaded = job.livePhotoVideo
+                        ? await uploadLivePhotoCompanion(job.livePhotoVideo, ctx, runBig)
+                        : false;
+                    if (companionUploaded) st.done += 1;
                     if (task) {
-                        task.state = 'skipped';
+                        task.state = companionUploaded ? 'done' : 'skipped';
                         task.loaded = task.size;
                         task.retrySource = null;
                         scheduleTransferRender();
@@ -2759,6 +2783,11 @@ async function doUpload(fileList) {
                 } else {
                     await runBig(() => uploadOneChunked(job, item.idx, ctx));
                 }
+                if (job.livePhotoVideo) {
+                    const companionUploaded = await uploadLivePhotoCompanion(
+                        job.livePhotoVideo, ctx, runBig);
+                    if (!companionUploaded) st.skipped += 1;
+                }
                 st.done += 1;
                 if (task) {
                     task.state = 'done';
@@ -2769,7 +2798,7 @@ async function doUpload(fileList) {
             } catch (e) {
                 // 进度按「实际发出去的字节」算：跳过重复的那张也压过了，
                 // 用压缩后的 size，进度条才不会出现「已传 > 总量」的怪数字
-                const info = job || { name: fallbackName, size: item.size };
+                const info = (e && e.uploadFile) || job || { name: fallbackName, size: item.size };
                 if (e && e.duplicate) {
                     st.skipped += 1;
                     ctx.fail(item.idx, info, null, e.message);
@@ -2795,6 +2824,11 @@ async function doUpload(fileList) {
                 const tempPath = item.tempPath || (item.f && item.f.tempPath);
                 if (canCleanup && tempPath && window.NativeShell && typeof window.NativeShell.cleanupFile === 'function') {
                     window.NativeShell.cleanupFile(tempPath);
+                }
+                const pairedTempPath = job && job.livePhotoVideo && job.livePhotoVideo.tempPath;
+                if (canCleanup && pairedTempPath && window.NativeShell
+                    && typeof window.NativeShell.cleanupFile === 'function') {
+                    window.NativeShell.cleanupFile(pairedTempPath);
                 }
                 item.f = null;
                 job = null;
@@ -2843,6 +2877,10 @@ async function doUpload(fileList) {
             (hasImage && st.done ? '，正在智能识别图片…' : ''));
     }
     perfReport(`成功 ${st.done} · 跳过 ${st.skipped} · 失败 ${st.failed} · 发出 ${formatSize(ctx.sentBytes())}`);
+    if (livePhotoMotionExportFailed) {
+        const uploadSummary = st.failed ? `${bits.join('，')}；` : '';
+        toast(uploadSummary + '部分 Live Photo 的动态视频导出失败，仅保存了静态照片');
+    }
 
     if (st.done > 0 || st.skipped > 0) {
         loadFiles();
@@ -3119,6 +3157,32 @@ function uploadNative(index, job, ctx) {
             reject(new Error((body && body.message) || ('上传失败（HTTP ' + (res.status || '?') + '）')));
         }, reject);
     });
+}
+
+/**
+ * 上传 Live Photo 的配对 MOV。
+ * 照片和 MOV 使用原生插件提供的相同文件主名，服务端登记时会建立媒体配对；
+ * 照片已秒传但 MOV 缺失时也会补传，失败重试可安全恢复半完成的 Live Photo。
+ */
+async function uploadLivePhotoCompanion(job, ctx, runBig) {
+    if (!job || !job.nativePath) return false;
+    const hit = await precheckExisting(job);
+    if (hit) {
+        const duplicateIndex = ctx.nextIndex();
+        ctx.fail(duplicateIndex, job, null, '秒传');
+        ctx.st.skipped += 1;
+        ctx.paint(true);
+        return false;
+    }
+    const index = ctx.nextIndex();
+    try {
+        await runBig(() => uploadNativeWithRetry(index, job, ctx));
+    } catch (e) {
+        const err = e instanceof Error ? e : new Error(String(e || '动态视频上传失败'));
+        err.uploadFile = job;
+        throw err;
+    }
+    return true;
 }
 
 /** 原生直传的重试语义与网页直传保持一致 */

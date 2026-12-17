@@ -269,6 +269,7 @@
                 // 保留原始路径
             }
         }
+        const paired = f.livePhotoVideo || null;
         return {
             path: f.path,
             webPath: webPath,
@@ -276,7 +277,15 @@
             size: f.size || 0,
             type: f.type || (f.isVideo ? 'video/quicktime' : 'image/jpeg'),
             creationDate: f.creationDate || '',
-            isVideo: !!f.isVideo
+            isVideo: !!f.isVideo,
+            livePhotoVideo: paired ? {
+                path: paired.path,
+                name: paired.name || 'live-photo.mov',
+                size: paired.size || 0,
+                type: paired.type || 'video/quicktime',
+                creationDate: paired.creationDate || f.creationDate || '',
+                isVideo: true
+            } : null
         };
     }
 

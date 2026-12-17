@@ -306,13 +306,14 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
         let base = "\(prefix)_\(Self.stampFormatter.string(from: date))_\(UUID().uuidString.prefix(6))"
         let iso = ISO8601DateFormatter().string(from: date)
 
+        var photoItem: [String: Any]
         // HEIC/HEIF：服务端和电脑浏览器都解不了网格 HDR HEIC，改用 iOS 原生 ImageIO
         // 直接流式转码写 JPEG 文件（0.92 质量视觉无损，内存与体积大幅低于 1.0 UIImage 方案）。
         let lowerExt = ext.lowercased()
         if asset.mediaType == .image && (lowerExt == "heic" || lowerExt == "heif") {
             let dest = dir.appendingPathComponent("\(base).jpg")
             if let size = Self.transcodeHeicToJpegFile(asset: asset, dest: dest) {
-                return [
+                photoItem = [
                     "path": dest.absoluteString,
                     "name": "\(base).jpg",
                     "size": size,
@@ -320,14 +321,56 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
                     "creationDate": iso,
                     "isVideo": false
                 ]
+            } else {
+                return nil
             }
+        } else {
+            let dest = dir.appendingPathComponent("\(base).\(ext)")
+            guard let size = write(resource: resource, to: dest) else {
+                return nil
+            }
+            let mime = UTType(resource.uniformTypeIdentifier)?.preferredMIMEType
+                ?? (asset.mediaType == .video ? "video/quicktime" : "image/jpeg")
+            photoItem = [
+                "path": dest.absoluteString,
+                "name": "\(base).\(ext)",
+                "size": size,
+                "type": mime,
+                "creationDate": iso,
+                "isVideo": asset.mediaType == .video
+            ]
         }
 
-        let dest = dir.appendingPathComponent("\(base).\(ext)")
+        // Live Photo 是一个 image PHAsset，视频存在同一资产的 pairedVideo resource 中。
+        // 把照片和配对 MOV 导出为相同文件主名，服务端即可按一个资产配对，避免依赖拍摄时间猜测。
+        if asset.mediaType == .image, asset.mediaSubtypes.contains(.photoLive),
+           let paired = resources.first(where: {
+               $0.type == .fullSizePairedVideo || $0.type == .pairedVideo
+           }) {
+            let pairedExt = (paired.originalFilename as NSString).pathExtension
+            let videoExt = pairedExt.isEmpty ? "mov" : pairedExt
+            let videoURL = dir.appendingPathComponent("\(base).\(videoExt)")
+            if let videoSize = write(resource: paired, to: videoURL) {
+                photoItem["livePhotoVideo"] = [
+                    "path": videoURL.absoluteString,
+                    "name": "\(base).\(videoExt)",
+                    "size": videoSize,
+                    "type": "video/quicktime",
+                    "creationDate": iso,
+                    "isVideo": true
+                ]
+            } else {
+                // 静态照片仍可上传；导出配对视频失败时不丢照片，也不伪造配对关系。
+                photoItem["livePhotoVideoError"] = true
+            }
+        }
+        return photoItem
+    }
 
+    /** 将单个 PHAssetResource 写入插件临时目录并返回字节数。 */
+    private func write(resource: PHAssetResource, to dest: URL) -> Int64? {
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-
         let semaphore = DispatchSemaphore(value: 0)
         var writeError: Error?
         PHAssetResourceManager.default().writeData(for: resource, toFile: dest, options: options) { error in
@@ -339,20 +382,12 @@ public class PhotoAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
             try? FileManager.default.removeItem(at: dest)
             return nil
         }
-
         let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
-        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-        let mime = UTType(resource.uniformTypeIdentifier)?.preferredMIMEType
-            ?? (asset.mediaType == .video ? "video/quicktime" : "image/jpeg")
-
-        return [
-            "path": dest.absoluteString,
-            "name": "\(base).\(ext)",
-            "size": size,
-            "type": mime,
-            "creationDate": iso,
-            "isVideo": asset.mediaType == .video
-        ]
+        guard let size = (attrs?[.size] as? NSNumber)?.int64Value, size > 0 else {
+            try? FileManager.default.removeItem(at: dest)
+            return nil
+        }
+        return size
     }
 
     /**
